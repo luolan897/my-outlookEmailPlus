@@ -540,6 +540,7 @@ def api_get_emails(email_addr: str) -> Any:
         (time.monotonic() - _t_graph) * 1000,
         graph_result.get("success"),
     )
+    _graph_ms = int((time.monotonic() - _t_graph) * 1000)
     _persist_refresh_token(account, str(graph_result.get("new_refresh_token") or ""))
     if graph_result.get("success"):
         emails = graph_result.get("emails", [])
@@ -569,10 +570,11 @@ def api_get_emails(email_addr: str) -> Any:
                 }
             )
 
-        _LOGGER.debug(
-            "[PERF] get_emails | email=%s | 总耗时=%dms | method=graph_api",
+        _LOGGER.info(
+            "LIST_TIMING email=%s total_ms=%d graph_ms=%d method=graph",
             email_addr,
             (time.monotonic() - _t0) * 1000,
+            _graph_ms,
         )
         return jsonify(
             {
