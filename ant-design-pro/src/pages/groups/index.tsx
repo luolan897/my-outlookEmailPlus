@@ -14,7 +14,7 @@ import {
   type ProColumns,
 } from '@ant-design/pro-components';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Popconfirm, Space, Tag, Typography } from 'antd';
+import { App, Button, ColorPicker, Form, Input, Popconfirm, Space, Tag, Typography } from 'antd';
 import React, { useRef, useState } from 'react';
 import {
   createGroup,
@@ -32,6 +32,33 @@ const GroupsPage: React.FC = () => {
   const queryClient = useQueryClient();
   const actionRef = useRef<ActionType>(null);
   const [editing, setEditing] = useState<GroupItem | null>(null);
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+
+  const saveGroupField = async (row: GroupItem, patch: Partial<GroupItem>) => {
+    try {
+      const res = await updateGroup(row.id, {
+        name: patch.name ?? row.name,
+        description: row.description || '',
+        color: patch.color ?? row.color ?? undefined,
+        proxy_url: row.proxy_url || '',
+      });
+      if (res?.success === false) {
+        message.error(
+          (typeof res.error === 'object' && res.error?.message) ||
+            res.message ||
+            '保存失败',
+        );
+        return false;
+      }
+      message.success('已保存');
+      await reload();
+      return true;
+    } catch (error: any) {
+      message.error(error?.message || '保存失败');
+      return false;
+    }
+  };
   const [createOpen, setCreateOpen] = useState(false);
 
   const groupsQuery = useQuery({
@@ -69,9 +96,34 @@ const GroupsPage: React.FC = () => {
               flexShrink: 0,
             }}
           />
-          <Typography.Text ellipsis={{ tooltip: row.name }}>
-            {row.name}
-          </Typography.Text>
+          {renamingId === row.id ? (
+            <Input
+              size="small"
+              autoFocus
+              value={renameValue}
+              style={{ width: 150 }}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onPressEnter={async () => {
+                const name = renameValue.trim();
+                setRenamingId(null);
+                if (name && name !== row.name) {
+                  await saveGroupField(row, { name });
+                }
+              }}
+              onBlur={() => setRenamingId(null)}
+            />
+          ) : (
+            <Typography.Text
+              ellipsis={{ tooltip: '点击改名' }}
+              style={{ cursor: 'pointer' }}
+              onClick={() => {
+                setRenamingId(row.id);
+                setRenameValue(row.name);
+              }}
+            >
+              {row.name}
+            </Typography.Text>
+          )}
           {Number(row.is_system) === 1 ? (
             <Tag color="default" variant="outlined">
               系统
@@ -97,26 +149,43 @@ const GroupsPage: React.FC = () => {
       dataIndex: 'color',
       width: 120,
       search: false,
-      render: (_, row) =>
-        row.color ? (
-          <Space size={8}>
+      render: (_, row) => (
+        <ColorPicker
+          value={row.color || '#666666'}
+          presets={[
+            {
+              label: '常用颜色',
+              colors: [
+                '#B85C38', '#1677ff', '#52c41a', '#faad14', '#f5222d',
+                '#722ed1', '#13c2c2', '#eb2f96', '#fa8c16', '#2f54eb',
+                '#a0d911', '#666666',
+              ],
+            },
+          ]}
+          onChangeComplete={async (color) => {
+            const hex = color.toHexString();
+            if (hex.toLowerCase() !== (row.color || '').toLowerCase()) {
+              await saveGroupField(row, { color: hex });
+            }
+          }}
+        >
+          <Space size={8} style={{ cursor: 'pointer' }}>
             <span
               style={{
                 width: 16,
                 height: 16,
                 borderRadius: 4,
-                background: row.color,
+                background: row.color || '#666',
                 display: 'inline-block',
                 border: '1px solid rgba(0,0,0,0.12)',
               }}
             />
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {row.color}
+              {row.color || '点选颜色'}
             </Typography.Text>
           </Space>
-        ) : (
-          '--'
-        ),
+        </ColorPicker>
+      ),
     },
     {
       title: '操作',
@@ -215,7 +284,7 @@ const GroupsPage: React.FC = () => {
             const res = await createGroup({
               name: values.name,
               description: values.description,
-              color: values.color,
+              color: typeof values.color === 'string' ? values.color : values.color?.toHexString?.(),
               proxy_url: values.proxy_url,
             });
             if (res?.success === false) {
@@ -241,7 +310,7 @@ const GroupsPage: React.FC = () => {
           rules={[{ required: true, message: '请输入分组名称' }]}
         />
         <ProFormTextArea name="description" label="描述" />
-        <ProFormText name="color" label="颜色" placeholder="#B85C38" />
+        <Form.Item name="color" label="颜色"><ColorPicker showText /></Form.Item>
         <ProFormText name="proxy_url" label="代理 URL" />
       </ModalForm>
 
@@ -268,7 +337,7 @@ const GroupsPage: React.FC = () => {
             const res = await updateGroup(editing.id, {
               name: values.name,
               description: values.description,
-              color: values.color,
+              color: typeof values.color === 'string' ? values.color : values.color?.toHexString?.(),
               proxy_url: values.proxy_url,
             });
             if (res?.success === false) {
@@ -295,7 +364,7 @@ const GroupsPage: React.FC = () => {
           rules={[{ required: true, message: '请输入分组名称' }]}
         />
         <ProFormTextArea name="description" label="描述" />
-        <ProFormText name="color" label="颜色" />
+        <Form.Item name="color" label="颜色"><ColorPicker showText /></Form.Item>
         <ProFormText name="proxy_url" label="代理 URL" />
       </ModalForm>
     </PageContainer>
