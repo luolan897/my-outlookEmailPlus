@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+import hashlib
+import threading
+import time
+
 import requests
 
 from outlook_web.errors import build_error_payload
@@ -30,8 +34,32 @@ def build_token_url(tenant: str | None = None) -> str:
     return TOKEN_URL_TEMPLATE.format(tenant=normalized_tenant)
 
 
+# Graph access_token 缓存：避免每次加载邮件都刷新一次 refresh_token。
+# 微软每次刷新都可能轮换 refresh_token，频繁刷新既慢又容易把旧 token 刷失效。
+_token_cache: Dict[str, tuple] = {}
+_token_cache_lock = threading.Lock()
+
+
+def _make_cache_key(client_id: str, refresh_token: str, proxy_url: str = None) -> str:
+    rt_hash = hashlib.sha256((refresh_token or "").encode("utf-8")).hexdigest()[:16]
+    return f"{client_id}:{rt_hash}:{proxy_url or ''}"
+
+
 def get_access_token_graph_result(client_id: str, refresh_token: str, proxy_url: str = None) -> Dict[str, Any]:
     """获取 Graph API access_token（包含错误详情）"""
+    cache_key = _make_cache_key(client_id, refresh_token, proxy_url)
+    with _token_cache_lock:
+        cached = _token_cache.get(cache_key)
+        if cached:
+            access_token, scope, new_refresh_token, expires_at = cached
+            if time.monotonic() < expires_at:
+                return {
+                    "success": True,
+                    "access_token": access_token,
+                    "refresh_token": new_refresh_token,
+                    "new_refresh_token": new_refresh_token,
+                    "scope": scope,
+                }
     try:
         proxies = build_proxies(proxy_url)
         res = requests.post(
@@ -42,7 +70,7 @@ def get_access_token_graph_result(client_id: str, refresh_token: str, proxy_url:
                 "refresh_token": refresh_token,
                 "scope": DEFAULT_GRAPH_SCOPE,
             },
-            timeout=30,
+            timeout=20,
             proxies=proxies,
         )
 
@@ -75,6 +103,14 @@ def get_access_token_graph_result(client_id: str, refresh_token: str, proxy_url:
 
         # 根据 Microsoft Learn 文档：refresh token 可能会在每次使用时"自我替换"，应保存新的 refresh_token（如有）。
         new_refresh_token = payload.get("refresh_token")
+        expires_in = int(payload.get("expires_in", 3599))
+        with _token_cache_lock:
+            _token_cache[cache_key] = (
+                access_token,
+                payload.get("scope", ""),
+                new_refresh_token,
+                time.monotonic() + max(0, expires_in - 60),
+            )
         return {
             "success": True,
             "access_token": access_token,
@@ -128,6 +164,7 @@ def get_emails_graph(
             "success": False,
             "auth_expired": True,
             "no_mail_permission": True,
+            "new_refresh_token": token_result.get("refresh_token"),
             "error": build_error_payload(
                 "NO_MAIL_PERMISSION",
                 "此账号未授予邮件读取权限 (scope 中不含 Mail.Read)",
@@ -159,7 +196,7 @@ def get_emails_graph(
         }
 
         proxies = build_proxies(proxy_url)
-        res = requests.get(url, headers=headers, params=params, timeout=30, proxies=proxies)
+        res = requests.get(url, headers=headers, params=params, timeout=20, proxies=proxies)
 
         if res.status_code != 200:
             details = get_response_details(res)
@@ -200,7 +237,8 @@ def get_email_detail_graph(
     proxy_url: str = None,
 ) -> Optional[Dict]:
     """使用 Graph API 获取邮件详情"""
-    access_token = get_access_token_graph(client_id, refresh_token, proxy_url)
+    token_result = get_access_token_graph_result(client_id, refresh_token, proxy_url)
+    access_token = token_result.get("access_token") if token_result.get("success") else None
     if not access_token:
         return None
 
@@ -219,8 +257,9 @@ def get_email_detail_graph(
 
         if res.status_code != 200:
             return None
-
-        return res.json()
+        detail = res.json()
+        detail["_new_refresh_token"] = token_result.get("refresh_token")
+        return detail
     except Exception:
         return None
 

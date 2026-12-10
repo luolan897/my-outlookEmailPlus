@@ -240,9 +240,9 @@ def get_access_token_imap_result(client_id: str, refresh_token: str) -> Dict[str
     with _token_cache_lock:
         cached = _token_cache.get(cache_key)
         if cached:
-            access_token, expires_at = cached
+            access_token, expires_at, new_refresh_token = cached
             if time.monotonic() < expires_at:
-                return {"success": True, "access_token": access_token}
+                return {"success": True, "access_token": access_token, "new_refresh_token": new_refresh_token}
 
     try:
         res = requests.post(
@@ -253,7 +253,7 @@ def get_access_token_imap_result(client_id: str, refresh_token: str) -> Dict[str
                 "refresh_token": refresh_token,
                 "scope": "https://outlook.office.com/IMAP.AccessAsUser.All offline_access",
             },
-            timeout=30,
+            timeout=20,
         )
 
         if res.status_code != 200:
@@ -285,10 +285,13 @@ def get_access_token_imap_result(client_id: str, refresh_token: str) -> Dict[str
 
         expires_in = int(payload.get("expires_in", 3599))
         ttl = max(0, expires_in - 60)
+        # 微软可能轮换 refresh_token，必须把新的交回调用方存库，
+        # 否则库里一直是旧 token，用几次就失效（token 老掉）。
+        new_refresh_token = payload.get("refresh_token")
         with _token_cache_lock:
-            _token_cache[cache_key] = (access_token, time.monotonic() + ttl)
+            _token_cache[cache_key] = (access_token, time.monotonic() + ttl, new_refresh_token)
 
-        return {"success": True, "access_token": access_token}
+        return {"success": True, "access_token": access_token, "new_refresh_token": new_refresh_token}
     except Exception as exc:
         return {
             "success": False,
@@ -334,7 +337,7 @@ def get_emails_imap_with_server(
     """使用 IMAP 获取邮件列表（支持分页、文件夹选择和服务器选择）"""
     token_result = get_access_token_imap_result(client_id, refresh_token)
     if not token_result.get("success"):
-        return {"success": False, "error": token_result.get("error")}
+        return {"new_refresh_token": token_result.get("new_refresh_token"), "success": False, "error": token_result.get("error")}
 
     access_token = token_result.get("access_token")
 
@@ -369,6 +372,7 @@ def get_emails_imap_with_server(
                 }
 
             return {
+                "new_refresh_token": token_result.get("new_refresh_token"),
                 "success": False,
                 "error": build_error_payload(
                     "EMAIL_FETCH_FAILED",
@@ -389,6 +393,7 @@ def get_emails_imap_with_server(
                 status,
             )
             return {
+                "new_refresh_token": token_result.get("new_refresh_token"),
                 "success": False,
                 "error": build_error_payload(
                     "EMAIL_FETCH_FAILED",
@@ -405,7 +410,7 @@ def get_emails_imap_with_server(
                 server,
                 selected_folder,
             )
-            return {"success": True, "emails": []}
+            return {"new_refresh_token": token_result.get("new_refresh_token"), "success": True, "emails": []}
 
         message_ids = messages[0].split()
         total = len(message_ids)
@@ -425,25 +430,26 @@ def get_emails_imap_with_server(
         )
 
         if start_idx >= end_idx:
-            return {"success": True, "emails": []}
+            return {"new_refresh_token": token_result.get("new_refresh_token"), "success": True, "emails": []}
 
         paged_ids = message_ids[start_idx:end_idx][::-1]
         emails_data = []
 
         ids_str = b",".join(paged_ids)
-        status, all_data = connection.fetch(ids_str, "(RFC822)")
+        # 列表只拉邮件头，不拉全文（全文 20 封一起下是列表慢的主因之一）；详情再单独拉。
+        status, all_data = connection.fetch(ids_str, "(BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)])")
         if status != "OK":
             _LOGGER.debug(
                 "[PERF] imap_fetch | account=%s | batch fetch失败 status=%s",
                 account,
                 status,
             )
-            return {"success": True, "emails": emails_data}
+            return {"new_refresh_token": token_result.get("new_refresh_token"), "success": True, "emails": emails_data}
 
         for msg_id_str, raw_email in _parse_batch_fetch_response(all_data or []):
             try:
                 msg = email.message_from_bytes(raw_email)
-                body_preview = get_email_body(msg)
+                body_preview = ""  # 列表不拉正文，预览留空，点开详情再看
                 emails_data.append(
                     {
                         "id": msg_id_str,
@@ -469,9 +475,10 @@ def get_emails_imap_with_server(
             len(emails_data),
             len(paged_ids),
         )
-        return {"success": True, "emails": emails_data}
+        return {"new_refresh_token": token_result.get("new_refresh_token"), "success": True, "emails": emails_data}
     except Exception as exc:
         return {
+            "new_refresh_token": token_result.get("new_refresh_token"),
             "success": False,
             "error": build_error_payload(
                 "EMAIL_FETCH_FAILED",
@@ -675,7 +682,8 @@ def get_email_detail_imap_with_server(
     server: str = IMAP_SERVER_NEW,
 ) -> Optional[Dict]:
     """使用 IMAP 获取邮件详情（支持指定服务器）。"""
-    access_token = get_access_token_imap(client_id, refresh_token)
+    token_result = get_access_token_imap_result(client_id, refresh_token)
+    access_token = token_result.get("access_token") if token_result.get("success") else None
     if not access_token:
         return None
 
@@ -743,6 +751,7 @@ def get_email_detail_imap_with_server(
             "body": body,
             "body_type": body_type,
             "raw_content": raw_text,
+            "_new_refresh_token": token_result.get("new_refresh_token"),
         }
     except Exception:
         return None
