@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -89,10 +90,25 @@ def _build_account_credential_decrypt_failed_response(account: dict[str, Any]):
 
 def _persist_refresh_token(account: Dict[str, Any], new_refresh_token: str) -> None:
     token = str(new_refresh_token or "").strip()
-    if not token:
+    if not token or token == str(account.get("refresh_token") or ""):
+        # 没变就别查库：Turso 每次往返都要几百毫秒，缓存命中时这里纯属浪费
         return
     if accounts_repo.update_refresh_token_if_changed(int(account["id"]), token):
         account["refresh_token"] = token
+
+
+def _run_in_background(fn) -> None:
+    """摘要更新/刷新时间这类不影响看信的写库放后台，别堵邮件列表返回。"""
+    app = current_app._get_current_object()
+
+    def _job():
+        with app.app_context():
+            try:
+                fn()
+            except Exception:
+                _LOGGER.exception("background summary update failed")
+
+    threading.Thread(target=_job, daemon=True).start()
 
 
 def _update_account_summary_from_verification(account: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
@@ -544,16 +560,14 @@ def api_get_emails(email_addr: str) -> Any:
     _persist_refresh_token(account, str(graph_result.get("new_refresh_token") or ""))
     if graph_result.get("success"):
         emails = graph_result.get("emails", [])
-        account_summary = compact_summary_service.update_summary_from_message_list(
-            int(account["id"]),
-            emails,
-            folder=folder,
-        )
-        # 更新刷新时间，同时保存 Microsoft 可能返回的新 refresh_token（Token Rotation）
-        new_rt = graph_result.get("new_refresh_token")
-        if new_rt:
-            _persist_refresh_token(account, str(new_rt or ""))
-        accounts_repo.touch_last_refresh_at(int(account["id"]))
+        account_summary = None
+        _acct_id = int(account["id"])
+
+        def _summary_job(_emails=list(emails), _folder=folder, _id=_acct_id):
+            compact_summary_service.update_summary_from_message_list(_id, _emails, folder=_folder)
+            accounts_repo.touch_last_refresh_at(_id)
+
+        _run_in_background(_summary_job)
 
         # 格式化 Graph API 返回的数据
         formatted = []
