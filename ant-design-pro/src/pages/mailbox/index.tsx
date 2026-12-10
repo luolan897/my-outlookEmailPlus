@@ -868,8 +868,18 @@ const MailboxPage: React.FC = () => {
                     cursor: 'pointer',
                   }}
                 >
+                  {account.remark ? (
+                    <Typography.Text
+                      strong
+                      ellipsis={{ tooltip: account.remark }}
+                      style={{ display: 'block', fontSize: 14 }}
+                    >
+                      {account.remark}
+                    </Typography.Text>
+                  ) : null}
                   <Typography.Text
-                    strong
+                    strong={!account.remark}
+                    type={account.remark ? 'secondary' : undefined}
                     copyable={{
                       text: account.email,
                       tooltips: ['点击复制邮箱地址', '已复制'],
@@ -877,6 +887,7 @@ const MailboxPage: React.FC = () => {
                     style={{
                       wordBreak: 'break-all',
                       display: 'block',
+                      fontSize: account.remark ? 12 : undefined,
                     }}
                     onClick={(e) => {
                       // 点击邮箱文本本身也复制（对齐旧前端），不触发选中
@@ -889,15 +900,6 @@ const MailboxPage: React.FC = () => {
                   <div style={{ marginTop: 4 }}>
                     {renderAccountTags(account)}
                   </div>
-                  {account.remark ? (
-                    <Typography.Text
-                      type="secondary"
-                      style={{ display: 'block', fontSize: 12, marginTop: 4 }}
-                      ellipsis={{ tooltip: account.remark }}
-                    >
-                      📝 {account.remark}
-                    </Typography.Text>
-                  ) : null}
                   {snap?.lastMessage ? (
                     <Typography.Text
                       type={snap.status === 'found' ? 'success' : 'secondary'}
