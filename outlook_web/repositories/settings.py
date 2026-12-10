@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any, Dict
 
+from flask import g, has_app_context
+
 from outlook_web import config
 from outlook_web.db import create_sqlite_connection, get_db
 from outlook_web.security.crypto import decrypt_data
@@ -13,8 +15,23 @@ CLOUDFLARE_TEMP_MAIL_PROVIDER = "cloudflare_temp_mail"
 LEGACY_TEMP_MAIL_PROVIDER_NAMES = {"legacy_bridge", "legacy_gptmail", "gptmail"}
 
 
+def _settings_cache() -> Dict[str, str] | None:
+    """请求内缓存：设置页一次要读二十多个 key，逐个查 Turso 慢到加载不出来。
+    首次读取时整表拉进 flask.g，后续同请求直接走内存。"""
+    if not has_app_context():
+        return None
+    cache = getattr(g, "_settings_cache", None)
+    if cache is None:
+        cache = get_all_settings()
+        g._settings_cache = cache
+    return cache
+
+
 def get_setting(key: str, default: str = "") -> str:
     """获取设置值"""
+    cache = _settings_cache()
+    if cache is not None:
+        return cache.get(key, default)
     db = None
     temp_conn = False
     try:
@@ -52,6 +69,10 @@ def set_setting(key: str, value: str, *, commit: bool = True) -> bool:
         )
         if commit:
             db.commit()
+        if has_app_context():
+            cache = getattr(g, "_settings_cache", None)
+            if cache is not None:
+                cache[key] = value
         return True
     except Exception:
         return False
