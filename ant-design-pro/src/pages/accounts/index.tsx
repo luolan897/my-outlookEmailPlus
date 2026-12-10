@@ -56,6 +56,7 @@ import {
   refreshSelectedAccounts,
   toggleAccountTelegram,
   updateAccount,
+  updateAccountRemark,
   verifyExportPassword,
   type AccountItem,
   type RefreshAllEvent,
@@ -125,6 +126,48 @@ const AccountsPage: React.FC = () => {
   const [tagCreating, setTagCreating] = useState(false);
   // 行内验证码提取状态（ZER-660）：key 为账号 id
   const [extractingIds, setExtractingIds] = useState<Set<number>>(new Set());
+  const [refreshingIds, setRefreshingIds] = useState<Set<number>>(new Set());
+  const [remarkEditingId, setRemarkEditingId] = useState<number | null>(null);
+  const [remarkValue, setRemarkValue] = useState('');
+
+  const onRefreshToken = async (row: AccountItem) => {
+    if (refreshingIds.has(row.id)) return;
+    setRefreshingIds((prev) => new Set(prev).add(row.id));
+    try {
+      const res = await refreshSelectedAccounts([row.id]);
+      if (res.failed_count > 0) {
+        message.error(res.message || 'Token 刷新失败');
+      } else {
+        message.success('Token 已刷新');
+      }
+      actionRef.current?.reload();
+    } catch (error: any) {
+      message.error(error?.message || 'Token 刷新失败');
+    } finally {
+      setRefreshingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(row.id);
+        return next;
+      });
+    }
+  };
+
+  const onSaveRemark = async (row: AccountItem) => {
+    const remark = remarkValue.trim();
+    setRemarkEditingId(null);
+    if (remark === (row.remark || '')) return;
+    try {
+      const res: any = await updateAccountRemark(row.id, remark);
+      if (res?.success === false) {
+        message.error(pickAccountErrorMessage(res, '保存名字失败'));
+        return;
+      }
+      message.success('名字已保存');
+      actionRef.current?.reload();
+    } catch (error: any) {
+      message.error(error?.message || '保存名字失败');
+    }
+  };
   const [extractResult, setExtractResult] = useState<{
     email: string;
     code?: string;
@@ -220,11 +263,27 @@ const AccountsPage: React.FC = () => {
 
   const columns: ProColumns<AccountItem>[] = [
     {
-      title: '邮箱',
+      title: '账号',
       dataIndex: 'email',
-      copyable: true,
       ellipsis: true,
-      fieldProps: { placeholder: '搜索邮箱' },
+      fieldProps: { placeholder: '搜索邮箱/名字' },
+      render: (_, row) => (
+        <Space direction="vertical" size={0} style={{ maxWidth: '100%' }}>
+          {row.remark ? (
+            <Typography.Text strong ellipsis={{ tooltip: row.remark }}>
+              {row.remark}
+            </Typography.Text>
+          ) : null}
+          <Typography.Text
+            copyable={{ text: row.email }}
+            type={row.remark ? 'secondary' : undefined}
+            style={row.remark ? { fontSize: 12 } : undefined}
+            ellipsis={{ tooltip: row.email }}
+          >
+            {row.email}
+          </Typography.Text>
+        </Space>
+      ),
     },
     {
       title: '分组',
@@ -312,11 +371,34 @@ const AccountsPage: React.FC = () => {
       },
     },
     {
-      title: '备注',
+      title: '名字',
       dataIndex: 'remark',
       ellipsis: true,
       search: false,
-      render: (v) => v || '--',
+      render: (_, row) =>
+        remarkEditingId === row.id ? (
+          <Input
+            size="small"
+            autoFocus
+            value={remarkValue}
+            placeholder="给账号起个名字"
+            style={{ width: 140 }}
+            onChange={(e) => setRemarkValue(e.target.value)}
+            onPressEnter={() => void onSaveRemark(row)}
+            onBlur={() => void onSaveRemark(row)}
+          />
+        ) : (
+          <Typography.Text
+            style={{ cursor: 'pointer' }}
+            type={row.remark ? undefined : 'secondary'}
+            onClick={() => {
+              setRemarkEditingId(row.id);
+              setRemarkValue(row.remark || '');
+            }}
+          >
+            {row.remark || '点此起名'}
+          </Typography.Text>
+        ),
     },
     {
       title: '最近刷新',
@@ -337,8 +419,19 @@ const AccountsPage: React.FC = () => {
     {
       title: '操作',
       valueType: 'option',
-      width: 400,
+      width: 480,
       render: (_, row) => [
+        <Button
+          key="refresh-token"
+          type="link"
+          icon={
+            refreshingIds.has(row.id) ? <LoadingOutlined /> : <SyncOutlined />
+          }
+          disabled={refreshingIds.has(row.id)}
+          onClick={() => void onRefreshToken(row)}
+        >
+          刷新Token
+        </Button>,
         <Button
           key="extract-code"
           type="link"
