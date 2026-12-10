@@ -290,6 +290,12 @@ def get_access_token_imap_result(client_id: str, refresh_token: str) -> Dict[str
         new_refresh_token = payload.get("refresh_token")
         with _token_cache_lock:
             _token_cache[cache_key] = (access_token, time.monotonic() + ttl, new_refresh_token)
+            if new_refresh_token and new_refresh_token != refresh_token:
+                _token_cache[_make_cache_key(client_id, new_refresh_token)] = (
+                    access_token,
+                    time.monotonic() + ttl,
+                    new_refresh_token,
+                )
 
         return {"success": True, "access_token": access_token, "new_refresh_token": new_refresh_token}
     except Exception as exc:

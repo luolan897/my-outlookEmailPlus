@@ -104,13 +104,17 @@ def get_access_token_graph_result(client_id: str, refresh_token: str, proxy_url:
         # 根据 Microsoft Learn 文档：refresh token 可能会在每次使用时"自我替换"，应保存新的 refresh_token（如有）。
         new_refresh_token = payload.get("refresh_token")
         expires_in = int(payload.get("expires_in", 3599))
+        entry = (
+            access_token,
+            payload.get("scope", ""),
+            new_refresh_token,
+            time.monotonic() + max(0, expires_in - 60),
+        )
         with _token_cache_lock:
-            _token_cache[cache_key] = (
-                access_token,
-                payload.get("scope", ""),
-                new_refresh_token,
-                time.monotonic() + max(0, expires_in - 60),
-            )
+            _token_cache[cache_key] = entry
+            # 新 token 存库后下次请求会拿新 token 来查，键也要建一份，否则缓存永远命中不了
+            if new_refresh_token and new_refresh_token != refresh_token:
+                _token_cache[_make_cache_key(client_id, new_refresh_token, proxy_url)] = entry
         return {
             "success": True,
             "access_token": access_token,
