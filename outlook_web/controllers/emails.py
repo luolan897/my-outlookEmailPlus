@@ -321,6 +321,7 @@ def api_batch_get_emails() -> Any:
                     top,
                     proxy_url,
                 )
+                _persist_refresh_token(account, str(graph_result.get("new_refresh_token") or ""))
                 if graph_result.get("success"):
                     emails = graph_result.get("emails", [])
                     account_summary = compact_summary_service.update_summary_from_message_list(
@@ -367,6 +368,7 @@ def api_batch_get_emails() -> Any:
                     top,
                     IMAP_SERVER_NEW,
                 )
+                _persist_refresh_token(account, str(imap_new_result.get("new_refresh_token") or ""))
                 if imap_new_result.get("success"):
                     account_summary = compact_summary_service.update_summary_from_message_list(
                         int(account["id"]),
@@ -392,6 +394,7 @@ def api_batch_get_emails() -> Any:
                     top,
                     IMAP_SERVER_OLD,
                 )
+                _persist_refresh_token(account, str(imap_old_result.get("new_refresh_token") or ""))
                 if imap_old_result.get("success"):
                     account_summary = compact_summary_service.update_summary_from_message_list(
                         int(account["id"]),
@@ -537,6 +540,7 @@ def api_get_emails(email_addr: str) -> Any:
         (time.monotonic() - _t_graph) * 1000,
         graph_result.get("success"),
     )
+    _persist_refresh_token(account, str(graph_result.get("new_refresh_token") or ""))
     if graph_result.get("success"):
         emails = graph_result.get("emails", [])
         account_summary = compact_summary_service.update_summary_from_message_list(
@@ -606,6 +610,7 @@ def api_get_emails(email_addr: str) -> Any:
         top,
         IMAP_SERVER_NEW,
     )
+    _persist_refresh_token(account, str(imap_new_result.get("new_refresh_token") or ""))
     _LOGGER.debug(
         "[PERF] get_emails | email=%s | imap_new | %dms | success=%s",
         email_addr,
@@ -646,6 +651,7 @@ def api_get_emails(email_addr: str) -> Any:
         top,
         IMAP_SERVER_OLD,
     )
+    _persist_refresh_token(account, str(imap_old_result.get("new_refresh_token") or ""))
     _LOGGER.debug(
         "[PERF] get_emails | email=%s | imap_old | %dms | success=%s",
         email_addr,
@@ -843,6 +849,8 @@ def api_get_email_detail(email_addr: str, message_id: str) -> Any:
 
         _t_graph = time.monotonic()
         detail = graph_service.get_email_detail_graph(account["client_id"], account["refresh_token"], message_id, proxy_url)
+        if detail:
+            _persist_refresh_token(account, str(detail.pop("_new_refresh_token", "") or ""))
         _LOGGER.debug(
             "[PERF] get_email_detail | email=%s | graph_api | %dms | success=%s",
             email_addr,
@@ -884,6 +892,8 @@ def api_get_email_detail(email_addr: str, message_id: str) -> Any:
         message_id,
         folder,
     )
+    if detail:
+        _persist_refresh_token(account, str(detail.pop("_new_refresh_token", "") or ""))
     _LOGGER.debug(
         "[PERF] get_email_detail | email=%s | imap_fallback | %dms | success=%s",
         email_addr,
