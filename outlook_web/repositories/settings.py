@@ -31,7 +31,8 @@ def get_setting(key: str, default: str = "") -> str:
     """获取设置值"""
     cache = _settings_cache()
     if cache is not None:
-        return cache.get(key, default)
+        value = cache.get(key, default)
+        return default if value is None else value
     db = None
     temp_conn = False
     try:
@@ -43,7 +44,9 @@ def get_setting(key: str, default: str = "") -> str:
     try:
         cursor = db.execute("SELECT value FROM settings WHERE key = ?", (key,))
         row = cursor.fetchone()
-        return row["value"] if row else default
+        if not row or row["value"] is None:
+            return default
+        return row["value"]
     finally:
         if temp_conn and db is not None:
             db.close()
@@ -94,7 +97,13 @@ def get_all_settings() -> Dict[str, str]:
     try:
         cursor = db.execute("SELECT key, value FROM settings")
         rows = cursor.fetchall()
-        return {row["key"]: row["value"] for row in rows}
+        # value 列可能为 NULL，统一成空串，避免上层 .lower()/.strip()/int() 炸掉整个设置页
+        result = {row["key"]: (row["value"] if row["value"] is not None else "") for row in rows}
+        if has_app_context():
+            # 顺手种进请求内缓存，api_get_settings 先整表读一次后，
+            # 后续几十次 get_setting 不再重复整表查 Turso
+            g._settings_cache = result
+        return result
     finally:
         if temp_conn and db is not None:
             db.close()
@@ -399,9 +408,10 @@ def get_ui_layout_v2() -> dict:
 
     raw = get_setting("ui_layout_v2", "{}")
     try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
+        value = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
         return {}
+    return value if isinstance(value, dict) else {}
 
 
 def set_ui_layout_v2(layout: dict) -> None:

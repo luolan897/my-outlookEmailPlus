@@ -165,6 +165,7 @@ const SettingsPage: React.FC = () => {
   const settingsQuery = useQuery({
     queryKey: ['settings'],
     queryFn: fetchSettings,
+    retry: 1,
   });
   const tempMailOptionsQuery = useQuery({
     queryKey: ['temp-email-options', 'settings'],
@@ -813,6 +814,20 @@ const SettingsPage: React.FC = () => {
         disabled={settingsQuery.isLoading}
         onValuesChange={() => setDirty(true)}
       >
+        {settingsQuery.isError ? (
+          <Alert
+            type="error"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message="系统设置加载失败"
+            description="后台返回错误，表单里现在不是你的真实设置，不要保存。点重新加载再试。"
+            action={
+              <Button size="small" onClick={() => void settingsQuery.refetch()}>
+                重新加载
+              </Button>
+            }
+          />
+        ) : null}
         {dirty ? (
           <Alert
             type="warning"

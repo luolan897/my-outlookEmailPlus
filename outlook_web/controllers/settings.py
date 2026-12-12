@@ -219,13 +219,13 @@ def api_get_settings() -> Any:
         "enable_scheduled_refresh": all_settings.get("enable_scheduled_refresh", "true"),
         # 轮询配置
         "enable_auto_polling": all_settings.get("enable_auto_polling", "false") == "true",
-        "polling_interval": int(all_settings.get("polling_interval", "10")),
-        "polling_count": int(all_settings.get("polling_count", "5")),
+        "polling_interval": _coerce_int_range(all_settings.get("polling_interval"), 10, minimum=0, maximum=100000),
+        "polling_count": _coerce_int_range(all_settings.get("polling_count"), 5, minimum=0, maximum=100000),
         # [Phase 3 deprecated] 简洁模式自动轮询配置 — 保留读取，向后兼容
         "enable_compact_auto_poll": all_settings.get("enable_compact_auto_poll", "false") == "true",
-        "compact_poll_interval": int(all_settings.get("compact_poll_interval", "10")),
-        "compact_poll_max_count": int(all_settings.get("compact_poll_max_count", "5")),
-        "email_notification_enabled": all_settings.get("email_notification_enabled", "false").lower() == "true",
+        "compact_poll_interval": _coerce_int_range(all_settings.get("compact_poll_interval"), 10, minimum=0, maximum=100000),
+        "compact_poll_max_count": _coerce_int_range(all_settings.get("compact_poll_max_count"), 5, minimum=0, maximum=100000),
+        "email_notification_enabled": str(all_settings.get("email_notification_enabled") or "false").lower() == "true",
         "email_notification_recipient": all_settings.get("email_notification_recipient", ""),
         "webhook_notification_enabled": settings_repo.get_webhook_notification_enabled(),
         "webhook_notification_url": settings_repo.get_webhook_notification_url(),
@@ -236,10 +236,21 @@ def api_get_settings() -> Any:
     login_password_value = all_settings.get("login_password") or ""
     temp_mail_api_key_value = settings_repo.get_temp_mail_api_key()
     external_api_key_value = settings_repo.get_external_api_key()
-    external_api_keys = external_api_keys_repo.list_external_api_keys(include_disabled=True)
-    usage_summary = external_api_keys_repo.get_external_api_usage_summary(
-        [item.get("consumer_key") or "" for item in external_api_keys]
-    )
+    # 外部 Key 列表/用量只是设置页一小块，查失败不能拖垮整个设置页
+    try:
+        external_api_keys = external_api_keys_repo.list_external_api_keys(include_disabled=True)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("list_external_api_keys failed in api_get_settings")
+        external_api_keys = []
+    try:
+        usage_summary = external_api_keys_repo.get_external_api_usage_summary(
+            [item.get("consumer_key") or "" for item in external_api_keys]
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("get_external_api_usage_summary failed in api_get_settings")
+        usage_summary = {}
     for item in external_api_keys:
         item.update(
             usage_summary.get(
