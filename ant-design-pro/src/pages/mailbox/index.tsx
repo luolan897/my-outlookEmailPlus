@@ -868,18 +868,17 @@ const MailboxPage: React.FC = () => {
                     cursor: 'pointer',
                   }}
                 >
-                  {account.remark ? (
-                    <Typography.Text
-                      strong
-                      ellipsis={{ tooltip: account.remark }}
-                      style={{ display: 'block', fontSize: 14 }}
-                    >
-                      {account.remark}
-                    </Typography.Text>
-                  ) : null}
                   <Typography.Text
-                    strong={!account.remark}
-                    type={account.remark ? 'secondary' : undefined}
+                    strong
+                    ellipsis={{
+                      tooltip: account.remark || (account.email || '').split('@')[0],
+                    }}
+                    style={{ display: 'block', fontSize: 14 }}
+                  >
+                    {account.remark || (account.email || '').split('@')[0]}
+                  </Typography.Text>
+                  <Typography.Text
+                    type="secondary"
                     copyable={{
                       text: account.email,
                       tooltips: ['点击复制邮箱地址', '已复制'],
@@ -887,7 +886,7 @@ const MailboxPage: React.FC = () => {
                     style={{
                       wordBreak: 'break-all',
                       display: 'block',
-                      fontSize: account.remark ? 12 : undefined,
+                      fontSize: 12,
                     }}
                     onClick={(e) => {
                       // 点击邮箱文本本身也复制（对齐旧前端），不触发选中

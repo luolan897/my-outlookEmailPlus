@@ -266,24 +266,49 @@ const AccountsPage: React.FC = () => {
       title: '账号',
       dataIndex: 'email',
       ellipsis: true,
+      width: 300,
+      fixed: 'left',
       fieldProps: { placeholder: '搜索邮箱/名字' },
-      render: (_, row) => (
-        <Space direction="vertical" size={0} style={{ maxWidth: '100%' }}>
-          {row.remark ? (
-            <Typography.Text strong ellipsis={{ tooltip: row.remark }}>
-              {row.remark}
+      render: (_, row) => {
+        // 名字优先用备注，没起过名就用邮箱 @ 前面的部分，永远有名字可认
+        const displayName = row.remark || (row.email || '').split('@')[0];
+        return (
+          <Space direction="vertical" size={0} style={{ maxWidth: '100%' }}>
+            {remarkEditingId === row.id ? (
+              <Input
+                size="small"
+                autoFocus
+                value={remarkValue}
+                placeholder="给账号起个名字"
+                style={{ width: 180 }}
+                onChange={(e) => setRemarkValue(e.target.value)}
+                onPressEnter={() => void onSaveRemark(row)}
+                onBlur={() => void onSaveRemark(row)}
+              />
+            ) : (
+              <Typography.Text
+                strong
+                ellipsis={{ tooltip: '点名字可改名' }}
+                style={{ cursor: 'pointer' }}
+                onClick={() => {
+                  setRemarkEditingId(row.id);
+                  setRemarkValue(row.remark || '');
+                }}
+              >
+                {displayName}
+              </Typography.Text>
+            )}
+            <Typography.Text
+              copyable={{ text: row.email }}
+              type="secondary"
+              style={{ fontSize: 12 }}
+              ellipsis={{ tooltip: row.email }}
+            >
+              {row.email}
             </Typography.Text>
-          ) : null}
-          <Typography.Text
-            copyable={{ text: row.email }}
-            type={row.remark ? 'secondary' : undefined}
-            style={row.remark ? { fontSize: 12 } : undefined}
-            ellipsis={{ tooltip: row.email }}
-          >
-            {row.email}
-          </Typography.Text>
-        </Space>
-      ),
+          </Space>
+        );
+      },
     },
     {
       title: '分组',
@@ -369,36 +394,6 @@ const AccountsPage: React.FC = () => {
         options: tagOptions,
         loading: tagsQuery.isLoading,
       },
-    },
-    {
-      title: '名字',
-      dataIndex: 'remark',
-      ellipsis: true,
-      search: false,
-      render: (_, row) =>
-        remarkEditingId === row.id ? (
-          <Input
-            size="small"
-            autoFocus
-            value={remarkValue}
-            placeholder="给账号起个名字"
-            style={{ width: 140 }}
-            onChange={(e) => setRemarkValue(e.target.value)}
-            onPressEnter={() => void onSaveRemark(row)}
-            onBlur={() => void onSaveRemark(row)}
-          />
-        ) : (
-          <Typography.Text
-            style={{ cursor: 'pointer' }}
-            type={row.remark ? undefined : 'secondary'}
-            onClick={() => {
-              setRemarkEditingId(row.id);
-              setRemarkValue(row.remark || '');
-            }}
-          >
-            {row.remark || '点此起名'}
-          </Typography.Text>
-        ),
     },
     {
       title: '最近刷新',
