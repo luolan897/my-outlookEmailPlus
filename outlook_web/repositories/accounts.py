@@ -222,6 +222,7 @@ def load_accounts_page(
     tag_ids: Optional[List[int]] = None,
     sort_by: str = "refresh_time",
     sort_order: str = "asc",
+    light: bool = False,
 ) -> Tuple[List[Dict[str, Any]], int, int]:
     """按条件分页加载账号列表，保留 load_accounts 的全量语义给后台流程使用。"""
     db = get_db()
@@ -253,9 +254,18 @@ def load_accounts_page(
         effective_page = min(normalized_page, total_pages)
 
     offset = (effective_page - 1) * normalized_page_size
+    columns = (
+        "a.id, a.email, a.account_type, a.provider, a.client_id, a.group_id, "
+        "a.remark, a.status, a.last_refresh_at, a.created_at, a.updated_at, "
+        "a.telegram_push_enabled, a.latest_email_subject, a.latest_email_from, "
+        "a.latest_email_folder, a.latest_email_received_at, "
+        "a.latest_verification_code, a.latest_verification_folder, "
+        "a.latest_verification_received_at"
+        if light else "a.*"
+    )
     rows = db.execute(
         f"""
-        SELECT a.*, g.name as group_name, g.color as group_color
+        SELECT {columns}, g.name as group_name, g.color as group_color
         FROM accounts a
         LEFT JOIN groups g ON a.group_id = g.id
         {where_sql}
@@ -265,6 +275,17 @@ def load_accounts_page(
         [*params, normalized_page_size, offset],
     ).fetchall()
 
+    if light:
+        # 轻量模式不解密密码/token，列表页用不到
+        tags_by_account = _load_tags_by_account_ids(
+            db, [int(r["id"]) for r in rows]
+        )
+        accounts = []
+        for row in rows:
+            account = dict(row)
+            account["tags"] = tags_by_account.get(int(account["id"]), [])
+            accounts.append(account)
+        return accounts, total_count, effective_page
     return _hydrate_accounts(rows, db), total_count, effective_page
 
 

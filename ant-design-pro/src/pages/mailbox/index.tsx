@@ -224,7 +224,7 @@ const MailboxPage: React.FC = () => {
   const groupsQuery = useQuery({
     queryKey: ['mailbox-groups'],
     queryFn: fetchGroups,
-    staleTime: 60_000,
+    staleTime: 300_000,
     refetchOnWindowFocus: false,
   });
 
@@ -237,8 +237,9 @@ const MailboxPage: React.FC = () => {
         group_id: groupId,
         sort_by: 'refresh_time',
         sort_order: 'asc',
-      }),
-    staleTime: 30_000,
+        light: 1,
+      } as any),
+    staleTime: 120_000,
     refetchOnWindowFocus: false,
   });
 

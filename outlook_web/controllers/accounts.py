@@ -164,6 +164,7 @@ def api_get_accounts() -> Any:
         tag_ids=tag_ids,
         sort_by=sort_by,
         sort_order=sort_order,
+        light=request.args.get("light") == "1",
     )
     total_pages = (total_count + page_size - 1) // page_size if total_count > 0 else 0
 
@@ -175,7 +176,7 @@ def api_get_accounts() -> Any:
     except Exception:
         account_ids = []
 
-    if account_ids:
+    if account_ids and request.args.get("light") != "1":
         try:
             placeholders = ",".join(["?"] * len(account_ids))
             rows = db.execute(
@@ -216,7 +217,7 @@ def api_get_accounts() -> Any:
                 "email": acc["email"],
                 "account_type": acc.get("account_type") or "outlook",
                 "provider": acc.get("provider") or "outlook",
-                "client_id": (acc["client_id"][:8] + "..." if len(acc["client_id"]) > 8 else acc["client_id"]),
+                "client_id": ((acc.get("client_id") or "")[:8] + "..." if len(acc.get("client_id") or "") > 8 else (acc.get("client_id") or "")),
                 "group_id": acc.get("group_id"),
                 "group_name": acc.get("group_name", "默认分组"),
                 "group_color": acc.get("group_color", "#666666"),

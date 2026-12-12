@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 import time
 from typing import Optional
 
@@ -184,8 +185,18 @@ def create_sqlite_connection(database_path: Optional[str] = None) -> any:
     return conn
 
 
+# Turso 连接按线程复用：每个请求新建 libsql 连接要多花几百毫秒，
+# 池2流畅的一部分原因就是少做这种重复建连。本地 SQLite 仍按请求开闭。
+_thread_local = threading.local()
+
+
 def get_db() -> any:
-    """获取数据库连接（绑定 to flask.g 生命周期）"""
+    """获取数据库连接（Turso 按线程复用，本地 SQLite 绑定 flask.g）"""
+    if os.getenv("TURSO_URL") and libsql is not None:
+        db = getattr(_thread_local, "database", None)
+        if db is None:
+            db = _thread_local.database = create_sqlite_connection()
+        return db
     db = getattr(g, "_database", None)
     if db is None:
         db = g._database = create_sqlite_connection()
@@ -193,7 +204,9 @@ def get_db() -> any:
 
 
 def close_db(_exception=None):
-    """关闭数据库连接"""
+    """关闭数据库连接（Turso 复用连接不关）"""
+    if os.getenv("TURSO_URL") and libsql is not None:
+        return
     db = getattr(g, "_database", None)
     if db is not None:
         db.close()
