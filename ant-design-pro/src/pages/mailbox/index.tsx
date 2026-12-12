@@ -284,7 +284,7 @@ const MailboxPage: React.FC = () => {
   }, [accounts, selectedEmail]);
 
   const loadEmails = useCallback(
-    async (opts?: { append?: boolean; nextSkip?: number }) => {
+    async (opts?: { append?: boolean; nextSkip?: number; search?: string }) => {
       if (!selectedEmail) return;
       const requestId = ++listRequestIdRef.current;
       const append = !!opts?.append;
@@ -298,6 +298,7 @@ const MailboxPage: React.FC = () => {
           folder,
           skip: nextSkip,
           top: PAGE_SIZE,
+          search: opts?.search ?? listSearch,
         });
         if (requestId !== listRequestIdRef.current) return;
         if (res?.success) {
@@ -353,7 +354,7 @@ const MailboxPage: React.FC = () => {
         }
       }
     },
-    [selectedEmail, folder, method, groupId, prefetchDetails],
+    [selectedEmail, folder, method, groupId, prefetchDetails, listSearch],
   );
 
   useEffect(() => {
@@ -409,16 +410,8 @@ const MailboxPage: React.FC = () => {
     } else if (readFilter === 'read') {
       list = list.filter((e) => e.is_read !== false);
     }
-    const q = listSearch.trim().toLowerCase();
-    if (q) {
-      list = list.filter((e) => {
-        const hay =
-          `${e.subject || ''} ${e.from || ''} ${e.body_preview || ''}`.toLowerCase();
-        return hay.includes(q);
-      });
-    }
     return list;
-  }, [emails, readFilter, listSearch]);
+  }, [emails, readFilter]);
 
   const openDetail = async (item: EmailListItem) => {
     if (!selectedEmail || !item?.id) return;
@@ -467,6 +460,7 @@ const MailboxPage: React.FC = () => {
     listRequestIdRef.current += 1;
     detailRequestIdRef.current += 1;
     setSelectedEmail(email);
+    setListSearch('');
     setSkip(0);
     setEmails([]);
     setHasMore(false);
@@ -1109,11 +1103,19 @@ const MailboxPage: React.FC = () => {
           <Input.Search
             size="small"
             allowClear
-            placeholder="箱内搜索"
-            style={{ width: 120 }}
-            onSearch={setListSearch}
+            placeholder="搜索主题/发件人/正文"
+            style={{ width: 170 }}
+            loading={listLoading}
+            onSearch={(value) => {
+              const keyword = value.trim();
+              setListSearch(keyword);
+              void loadEmails({ append: false, nextSkip: 0, search: keyword });
+            }}
             onChange={(e) => {
-              if (!e.target.value) setListSearch('');
+              if (!e.target.value && listSearch) {
+                setListSearch('');
+                void loadEmails({ append: false, nextSkip: 0, search: '' });
+              }
             }}
           />
         </div>
@@ -1128,7 +1130,7 @@ const MailboxPage: React.FC = () => {
                   description={
                     listError
                       ? '加载失败'
-                      : `${getMailboxFolderLabel(folder)}暂无邮件`
+                      : listSearch ? `没搜到「${listSearch}」相关邮件` : `${getMailboxFolderLabel(folder)}暂无邮件`
                   }
                 />
               ) : (

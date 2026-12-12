@@ -397,7 +397,7 @@ def api_batch_get_emails() -> Any:
                         "success": True,
                         "emails": formatted,
                         "method": "Graph API",
-                        "has_more": len(formatted) >= top,
+                        "has_more": (len(formatted) >= top) and not search,
                         "account_summary": account_summary,
                     }
                     any_folder_success = True
@@ -526,6 +526,7 @@ def api_get_emails(email_addr: str) -> Any:
     folder = request.args.get("folder", "inbox")  # inbox, junkemail, deleteditems
     skip = int(request.args.get("skip", 0))
     top = int(request.args.get("top", 20))
+    search = (request.args.get("search") or "").strip()
 
     # PRD-00005 / FD-00005 / TDD-00005：按 account_type 路由分发（Outlook 链路保持原样，IMAP 走通用 IMAP 服务）
     account_type = (account.get("account_type") or "outlook").strip().lower()
@@ -577,7 +578,7 @@ def api_get_emails(email_addr: str) -> Any:
 
     # 1. 尝试 Graph API
     _t_graph = time.monotonic()
-    graph_result = graph_service.get_emails_graph(account["client_id"], account["refresh_token"], folder, skip, top, proxy_url)
+    graph_result = graph_service.get_emails_graph(account["client_id"], account["refresh_token"], folder, skip, top, proxy_url, search=search)
     _LOGGER.debug(
         "[PERF] get_emails | email=%s | graph_api | %dms | success=%s",
         email_addr,
@@ -643,6 +644,16 @@ def api_get_emails(email_addr: str) -> Any:
                 details=all_errors,
                 extra={"details": all_errors},
             )
+
+    if search:
+        return build_error_response(
+            "EMAIL_SEARCH_FAILED",
+            "搜索失败，请稍后再试",
+            message_en="Search failed",
+            status=502,
+            details=all_errors,
+            extra={"details": all_errors},
+        )
 
     _t_imap_new = time.monotonic()
     imap_new_result = imap_service.get_emails_imap_with_server(

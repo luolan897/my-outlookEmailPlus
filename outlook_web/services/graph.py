@@ -157,8 +157,9 @@ def get_emails_graph(
     skip: int = 0,
     top: int = 20,
     proxy_url: str = None,
+    search: str = "",
 ) -> Dict[str, Any]:
-    """使用 Graph API 获取邮件列表（支持分页和文件夹选择）"""
+    """使用 Graph API 获取邮件列表（支持分页、文件夹选择和关键词搜索）"""
     token_result = get_access_token_graph_result(client_id, refresh_token, proxy_url)
     if not token_result.get("success"):
         return {"success": False, "error": token_result.get("error")}
@@ -196,6 +197,14 @@ def get_emails_graph(
             "$select": "id,subject,from,receivedDateTime,isRead,hasAttachments,bodyPreview",
             "$orderby": "receivedDateTime desc",
         }
+        keyword = (search or "").strip().replace('"', "")
+        if keyword:
+            # Graph $search 不能和 $orderby/$skip 同用；搜主题/发件人/正文
+            params = {
+                "$top": max(top, 50),
+                "$select": params["$select"],
+                "$search": f'"{keyword}"',
+            }
         headers = {
             "Authorization": f"Bearer {access_token}",
             "Prefer": "outlook.body-content-type='text'",

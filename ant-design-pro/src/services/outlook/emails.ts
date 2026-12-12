@@ -49,6 +49,7 @@ export type FetchEmailsParams = {
   folder?: EmailFolder;
   skip?: number;
   top?: number;
+  search?: string;
 };
 
 export async function fetchEmails(email: string, params: FetchEmailsParams = {}) {
@@ -60,6 +61,7 @@ export async function fetchEmails(email: string, params: FetchEmailsParams = {})
       folder: params.folder || 'inbox',
       skip: params.skip ?? 0,
       top: params.top ?? 20,
+      search: params.search || undefined,
     },
     // 502 / 401 业务失败也要拿到 body，交给页面展示 details
     skipErrorHandler: true,
