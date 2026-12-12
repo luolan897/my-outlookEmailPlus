@@ -12,6 +12,8 @@ export type EmailListItem = {
   is_read?: boolean;
   has_attachments?: boolean;
   body_preview?: string;
+  account_email?: string;
+  account_remark?: string;
 };
 
 export type EmailDetail = {
@@ -212,6 +214,23 @@ export async function deleteOlderThanEmails(
   }>(`/api/emails/${encodeURIComponent(email)}/delete-older-than`, {
     method: 'POST',
     data: { days, folder },
+    skipErrorHandler: true,
+  });
+}
+
+export async function searchGroupEmails(groupId: number, search: string) {
+  return outlookRequest<{
+    success: boolean;
+    emails?: EmailListItem[];
+    searched_accounts?: number;
+    total_accounts?: number;
+    failed_accounts?: number;
+    group_name?: string;
+    error?: any;
+    message?: string;
+  }>('/api/emails/search-group', {
+    method: 'POST',
+    data: { group_id: groupId, search },
     skipErrorHandler: true,
   });
 }

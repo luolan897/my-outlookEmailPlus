@@ -55,6 +55,7 @@ import {
   fetchEmailDetail,
   fetchEmails,
   normalizeMethodParam,
+  searchGroupEmails,
   pickEmailsErrorMessage,
 } from '@/services/outlook/emails';
 import {
@@ -418,8 +419,9 @@ const MailboxPage: React.FC = () => {
     const requestId = ++detailRequestIdRef.current;
     setActiveId(item.id);
     setTrusted(false);
+    const detailAccount = item.account_email || selectedEmail;
     const cached = detailCacheRef.current.get(
-      detailKey(selectedEmail, folder, item.id),
+      detailKey(detailAccount, folder, item.id),
     );
     if (cached) {
       setDetail(cached);
@@ -429,14 +431,14 @@ const MailboxPage: React.FC = () => {
     setDetailLoading(true);
     setDetail(null);
     try {
-      const res = await fetchEmailDetail(selectedEmail, item.id, {
+      const res = await fetchEmailDetail(detailAccount, item.id, {
         method: normalizeMethodParam(method),
         folder,
       });
       if (requestId !== detailRequestIdRef.current) return;
       if (res?.success && res.email) {
         detailCacheRef.current.set(
-          detailKey(selectedEmail, folder, item.id),
+          detailKey(detailAccount, folder, item.id),
           res.email,
         );
         setDetail(res.email);
@@ -522,6 +524,39 @@ const MailboxPage: React.FC = () => {
     const next: MailboxViewMode = mode === 'compact' ? 'compact' : 'standard';
     setViewMode(next);
     saveViewMode(next);
+  };
+
+  const onGroupSearch = async (keyword: string) => {
+    const acc = accounts.find((a) => a.email === selectedEmail);
+    const gid = groupId ?? acc?.group_id ?? undefined;
+    if (!gid) {
+      message.warning('先选一个分组或账号再搜');
+      return;
+    }
+    setListSearch(keyword);
+    setListLoading(true);
+    setListError(null);
+    try {
+      const res = await searchGroupEmails(gid, keyword);
+      if (res?.success) {
+        setEmails(sortEmailsByNewestFirst(res.emails || []));
+        setHasMore(false);
+        setActiveId(null);
+        setDetail(null);
+        message.success(
+          `在「${res.group_name || '当前分组'}」${res.searched_accounts || 0} 个账号里搜到 ${res.emails?.length || 0} 封` +
+            ((res.total_accounts || 0) > (res.searched_accounts || 0)
+              ? `（分组共 ${res.total_accounts} 个账号，只搜了前 ${res.searched_accounts} 个）`
+              : ''),
+        );
+      } else {
+        message.error(pickEmailsErrorMessage(res, '分组搜索失败'));
+      }
+    } catch (error: any) {
+      message.error(error?.message || '分组搜索失败');
+    } finally {
+      setListLoading(false);
+    }
   };
 
   const onDeleteOlderThan30 = async () => {
@@ -1103,13 +1138,12 @@ const MailboxPage: React.FC = () => {
           <Input.Search
             size="small"
             allowClear
-            placeholder="搜索主题/发件人/正文"
+            placeholder="分组内一起搜"
             style={{ width: 170 }}
             loading={listLoading}
             onSearch={(value) => {
               const keyword = value.trim();
-              setListSearch(keyword);
-              void loadEmails({ append: false, nextSkip: 0, search: keyword });
+              if (keyword) void onGroupSearch(keyword);
             }}
             onChange={(e) => {
               if (!e.target.value && listSearch) {
@@ -1178,6 +1212,15 @@ const MailboxPage: React.FC = () => {
                               <Typography.Text type="secondary" ellipsis>
                                 {item.from || '未知发件人'}
                               </Typography.Text>
+                              {item.account_email ? (
+                                <Typography.Text
+                                  type="secondary"
+                                  ellipsis
+                                  style={{ fontSize: 12 }}
+                                >
+                                  {item.account_remark || item.account_email}
+                                </Typography.Text>
+                              ) : null}
                               <Typography.Text
                                 type="secondary"
                                 style={{ fontSize: 12 }}

@@ -17,6 +17,11 @@ def create_blueprint() -> Blueprint:
     )
 
     bp.add_url_rule(
+        "/api/emails/search-group",
+        view_func=emails_controller.api_search_group_emails,
+        methods=["POST"],
+    )
+    bp.add_url_rule(
         "/api/emails/<email_addr>",
         view_func=emails_controller.api_get_emails,
         methods=["GET"],

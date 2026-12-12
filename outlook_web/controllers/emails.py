@@ -828,6 +828,81 @@ def api_delete_emails() -> Any:
 
 
 @login_required
+def api_search_group_emails() -> Any:
+    """在当前分组的全部账号里一起搜邮件（主题/发件人/正文），合并按时间排。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    data = request.get_json(silent=True) or {}
+    keyword = str(data.get("search") or "").strip()
+    try:
+        group_id = int(data.get("group_id"))
+    except (TypeError, ValueError):
+        return build_error_response("INVALID_PARAM", "请选择分组", status=400)
+    if not keyword:
+        return build_error_response("INVALID_PARAM", "请输入搜索词", status=400)
+    group = groups_repo.get_group_by_id(group_id)
+    if not group:
+        return build_error_response("GROUP_NOT_FOUND", "分组不存在", status=404)
+    proxy_url = group.get("proxy_url", "") or ""
+    accounts = [
+        a for a in accounts_repo.load_accounts(group_id)
+        if (a.get("account_type") or "outlook").strip().lower() != "imap"
+        and (a.get("status") or "active") == "active"
+    ]
+    # 分组太大时只搜前 200 个，避免一次请求跑太久；结果里会说明
+    total_accounts = len(accounts)
+    accounts = accounts[:200]
+    app = current_app._get_current_object()
+
+    def _search_one(account):
+        with app.app_context():
+            try:
+                result = graph_service.get_emails_graph(
+                    account["client_id"], account["refresh_token"],
+                    "inbox", 0, 10, proxy_url, search=keyword,
+                )
+                _persist_refresh_token(account, str(result.get("new_refresh_token") or ""))
+                if not result.get("success"):
+                    return account, []
+                items = []
+                for e in result.get("emails", []):
+                    items.append({
+                        "id": e.get("id"),
+                        "subject": e.get("subject", "无主题"),
+                        "from": e.get("from", {}).get("emailAddress", {}).get("address", "未知"),
+                        "date": e.get("receivedDateTime", ""),
+                        "is_read": e.get("isRead", False),
+                        "has_attachments": e.get("hasAttachments", False),
+                        "body_preview": e.get("bodyPreview", ""),
+                        "account_email": account["email"],
+                        "account_remark": account.get("remark") or "",
+                    })
+                return account, items
+            except Exception:
+                return account, None
+
+    merged = []
+    failed = 0
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        for _account, items in pool.map(_search_one, accounts):
+            if items is None:
+                failed += 1
+            else:
+                merged.extend(items)
+    merged.sort(key=lambda x: x.get("date") or "", reverse=True)
+    return jsonify({
+        "success": True,
+        "emails": merged[:100],
+        "method": "Graph API",
+        "has_more": False,
+        "searched_accounts": len(accounts),
+        "total_accounts": total_accounts,
+        "failed_accounts": failed,
+        "group_name": group.get("name", ""),
+    })
+
+
+@login_required
 def api_delete_older_than(email_addr: str) -> Any:
     """永久删除当前账号某文件夹里 N 天前的邮件（默认 30 天），分批删到没有为止。"""
     data = request.get_json(silent=True) or {}
