@@ -27,6 +27,8 @@ import { useIntl } from '@umijs/max';
 import {
   App,
   Button,
+  Divider,
+  InputNumber,
   Dropdown,
   Form,
   Input,
@@ -252,6 +254,13 @@ const AccountsPage: React.FC = () => {
         remark: acc.remark || '',
         status: acc.status || 'active',
         account_type: acc.account_type || 'outlook',
+        provider: acc.provider || 'outlook',
+        imap_host: (acc as any).imap_host || '',
+        imap_port: (acc as any).imap_port || 993,
+        telegram_push_enabled: !!acc.telegram_push_enabled,
+        tag_ids: normalizeTags(acc.tags)
+          .map((t) => t.id)
+          .filter((id): id is number => typeof id === 'number'),
       });
     } catch (error: any) {
       message.error(error?.message || '加载账号失败');
@@ -1264,60 +1273,157 @@ const AccountsPage: React.FC = () => {
         open={!!editing}
         confirmLoading={editLoading}
         destroyOnHidden
-        width={640}
+        width={680}
         onCancel={() => {
           setEditing(null);
           setEditAccountType('outlook');
           editForm.resetFields();
         }}
-        onOk={async () => {
-          if (!editing) return;
-          try {
-            const values = await editForm.validateFields();
-            const body: Record<string, any> = {
-              email: String(values.email || '').trim(),
-              group_id: values.group_id,
-              remark: values.remark || '',
-              status: values.status || 'active',
-            };
-            if (values.password) body.password = values.password;
-            if (values.client_id) body.client_id = values.client_id;
-            if (values.refresh_token) body.refresh_token = values.refresh_token;
-
-            const res = await updateAccount(editing.id, body);
-            if (res?.success === false) {
-              message.error(pickAccountErrorMessage(res, '更新失败'));
-              return;
-            }
-            message.success(res.message || '账号更新成功');
-            setEditing(null);
-            editForm.resetFields();
-            actionRef.current?.reload();
-          } catch (error: any) {
-            if (error?.errorFields) return;
-            message.error(
-              pickAccountErrorMessage(
-                error?.response?.data,
-                error?.message || '更新失败',
-              ),
-            );
-          }
-        }}
+        footer={[
+          <Popconfirm
+            key="delete"
+            title="确认删除该账号？"
+            description="只删池1里的账号记录，不删邮箱本身。"
+            okText="删除"
+            okButtonProps={{ danger: true }}
+            onConfirm={async () => {
+              if (!editing) return;
+              const res = await deleteAccount(editing.id);
+              if (res?.success === false) {
+                message.error(pickAccountErrorMessage(res, '删除失败'));
+                return;
+              }
+              message.success('账号已删除');
+              setEditing(null);
+              editForm.resetFields();
+              actionRef.current?.reload();
+            }}
+          >
+            <Button danger style={{ float: 'left' }}>
+              删除账号
+            </Button>
+          </Popconfirm>,
+          <Button
+            key="cancel"
+            onClick={() => {
+              setEditing(null);
+              setEditAccountType('outlook');
+              editForm.resetFields();
+            }}
+          >
+            取消
+          </Button>,
+          <Button
+            key="save"
+            type="primary"
+            loading={editLoading}
+            onClick={async () => {
+              if (!editing) return;
+              try {
+                const values = await editForm.validateFields();
+                const body: Record<string, any> = {
+                  email: String(values.email || '').trim(),
+                  group_id: values.group_id,
+                  remark: values.remark || '',
+                  status: values.status || 'active',
+                  telegram_push_enabled: !!values.telegram_push_enabled,
+                };
+                if (values.password) body.password = values.password;
+                if (values.client_id) body.client_id = values.client_id;
+                if (values.refresh_token) body.refresh_token = values.refresh_token;
+                if (isImapEdit) {
+                  if (values.imap_host) body.imap_host = values.imap_host;
+                  if (values.imap_port) body.imap_port = values.imap_port;
+                }
+                setEditLoading(true);
+                const res = await updateAccount(editing.id, body);
+                if (res?.success === false) {
+                  message.error(pickAccountErrorMessage(res, '更新失败'));
+                  return;
+                }
+                // 标签差异同步
+                const before = new Set(
+                  normalizeTags(editing.tags)
+                    .map((t) => t.id)
+                    .filter((id): id is number => typeof id === 'number'),
+                );
+                const after = new Set<number>(values.tag_ids || []);
+                for (const tagId of after) {
+                  if (!before.has(tagId)) {
+                    await batchManageAccountTags([editing.id], tagId, 'add');
+                  }
+                }
+                for (const tagId of before) {
+                  if (!after.has(tagId)) {
+                    await batchManageAccountTags([editing.id], tagId, 'remove');
+                  }
+                }
+                message.success(res.message || '账号更新成功');
+                setEditing(null);
+                editForm.resetFields();
+                actionRef.current?.reload();
+              } catch (error: any) {
+                if (error?.errorFields) return;
+                message.error(
+                  pickAccountErrorMessage(
+                    error?.response?.data,
+                    error?.message || '更新失败',
+                  ),
+                );
+              } finally {
+                setEditLoading(false);
+              }
+            }}
+          >
+            保存
+          </Button>,
+        ]}
       >
         <Form form={editForm} layout="vertical" disabled={editLoading}>
           <Form.Item name="account_type" hidden>
             <Input />
           </Form.Item>
+          <Divider orientation="left" plain>
+            基础信息
+          </Divider>
           <Form.Item
             name="email"
-            label="邮箱"
+            label="邮箱地址"
             rules={[{ required: true, message: '邮箱不能为空' }]}
           >
             <Input />
           </Form.Item>
+          <Space size={16} style={{ display: 'flex' }}>
+            <Form.Item name="provider" label="邮箱类型" style={{ flex: 1 }}>
+              <Select options={providerOptions} disabled />
+            </Form.Item>
+            <Form.Item
+              name="group_id"
+              label="所属分组"
+              rules={[{ required: true, message: '请选择分组' }]}
+              style={{ flex: 1 }}
+            >
+              <Select options={groupOptions} loading={groupsQuery.isLoading} />
+            </Form.Item>
+            <Form.Item name="status" label="状态" style={{ flex: 1 }}>
+              <Select options={ACCOUNT_STATUS_OPTIONS} />
+            </Form.Item>
+          </Space>
+          <Form.Item name="tag_ids" label="标签">
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="选择标签"
+              options={tagOptions}
+              loading={tagsQuery.isLoading}
+            />
+          </Form.Item>
+          <Divider orientation="left" plain>
+            认证信息
+          </Divider>
           <Form.Item
             name="password"
-            label={isImapEdit ? '授权码 / 应用密码' : '密码'}
+            label={isImapEdit ? 'IMAP 授权码 / 应用密码' : '密码'}
             extra="留空则不修改"
           >
             <Input.Password placeholder="留空则不修改" />
@@ -1335,19 +1441,28 @@ const AccountsPage: React.FC = () => {
                 <Input.Password placeholder="留空则不修改" />
               </Form.Item>
             </>
-          ) : null}
-          <Form.Item
-            name="group_id"
-            label="分组"
-            rules={[{ required: true, message: '请选择分组' }]}
-          >
-            <Select options={groupOptions} loading={groupsQuery.isLoading} />
-          </Form.Item>
-          <Form.Item name="status" label="状态">
-            <Select options={ACCOUNT_STATUS_OPTIONS} />
-          </Form.Item>
-          <Form.Item name="remark" label="备注">
+          ) : (
+            <Space size={16} style={{ display: 'flex' }}>
+              <Form.Item name="imap_host" label="IMAP 服务器" style={{ flex: 2 }}>
+                <Input placeholder="imap.example.com" />
+              </Form.Item>
+              <Form.Item name="imap_port" label="IMAP 端口" style={{ flex: 1 }}>
+                <InputNumber min={1} max={65535} style={{ width: '100%' }} />
+              </Form.Item>
+            </Space>
+          )}
+          <Divider orientation="left" plain>
+            备注与通知
+          </Divider>
+          <Form.Item name="remark" label="备注（名字）">
             <Input.TextArea rows={2} maxLength={200} showCount />
+          </Form.Item>
+          <Form.Item
+            name="telegram_push_enabled"
+            label="Telegram 通知"
+            valuePropName="checked"
+          >
+            <Switch />
           </Form.Item>
         </Form>
       </Modal>

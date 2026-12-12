@@ -37,6 +37,11 @@ def create_blueprint() -> Blueprint:
         methods=["POST"],
     )
     bp.add_url_rule(
+        "/api/emails/<email_addr>/delete-older-than",
+        view_func=emails_controller.api_delete_older_than,
+        methods=["POST"],
+    )
+    bp.add_url_rule(
         "/api/email/<email_addr>/<path:message_id>",
         view_func=emails_controller.api_get_email_detail,
         methods=["GET"],

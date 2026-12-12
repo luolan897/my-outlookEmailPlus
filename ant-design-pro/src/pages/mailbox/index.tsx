@@ -45,6 +45,7 @@ import { summarizeDualFolderPull } from '@/utils/mailboxPull';
 import { type AccountItem, fetchAccounts } from '@/services/outlook/accounts';
 import {
   deleteEmails,
+  deleteOlderThanEmails,
   type EmailDetail,
   type EmailFolder,
   type EmailListItem,
@@ -161,6 +162,7 @@ const MailboxPage: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [extracting, setExtracting] = useState(false);
+  const [deletingOld, setDeletingOld] = useState(false);
   const [extractingEmail, setExtractingEmail] = useState<string | null>(null);
   const [lastVerification, setLastVerification] = useState<string | null>(null);
   const [trusted, setTrusted] = useState(false);
@@ -523,6 +525,28 @@ const MailboxPage: React.FC = () => {
     const next: MailboxViewMode = mode === 'compact' ? 'compact' : 'standard';
     setViewMode(next);
     saveViewMode(next);
+  };
+
+  const onDeleteOlderThan30 = async () => {
+    if (!selectedEmail || deletingOld) return;
+    setDeletingOld(true);
+    try {
+      const res = await deleteOlderThanEmails(selectedEmail, 30, folder);
+      if (res?.success) {
+        message.success(
+          `已永久删除 30 天前邮件 ${res.deleted_count || 0} 封` +
+            (res.failed_count ? `，失败 ${res.failed_count} 封` : ''),
+        );
+        detailCacheRef.current.clear();
+        await loadEmails({ append: false, nextSkip: 0 });
+      } else {
+        message.error(pickEmailsErrorMessage(res, '删除旧邮件失败'));
+      }
+    } catch (error: any) {
+      message.error(error?.message || '删除旧邮件失败');
+    } finally {
+      setDeletingOld(false);
+    }
   };
 
   const onDeleteSelected = async () => {
@@ -1623,6 +1647,18 @@ const MailboxPage: React.FC = () => {
               >
                 复制验证码
               </Button>
+              <Popconfirm
+                title={`永久删除 ${selectedEmail} 当前文件夹里 30 天前的全部邮件？`}
+                description="删掉就恢复不了，只删这个账号当前文件夹的旧邮件。"
+                okText="永久删除"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => void onDeleteOlderThan30()}
+                disabled={!selectedEmail}
+              >
+                <Button danger icon={<DeleteOutlined />} loading={deletingOld} disabled={!selectedEmail}>
+                  删除30天前邮件
+                </Button>
+              </Popconfirm>
               {selectedIds.length > 0 ? (
                 <Popconfirm
                   title={`确认永久删除选中的 ${selectedIds.length} 封邮件？`}

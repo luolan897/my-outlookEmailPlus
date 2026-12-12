@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from flask import current_app, jsonify, request
@@ -813,6 +814,73 @@ def api_delete_emails() -> Any:
         log_audit("delete", "email", email_addr, f"删除邮件 {len(message_ids)} 封（IMAP Old）")
 
     return jsonify(response_data)
+
+
+@login_required
+def api_delete_older_than(email_addr: str) -> Any:
+    """永久删除当前账号某文件夹里 N 天前的邮件（默认 30 天），分批删到没有为止。"""
+    data = request.get_json(silent=True) or {}
+    try:
+        days = int(data.get("days", 30))
+    except (TypeError, ValueError):
+        days = 30
+    days = max(1, min(days, 3650))
+    folder = str(data.get("folder") or "inbox").strip().lower()
+    email_addr = normalize_alias_email(email_addr) or ""
+    account = accounts_repo.get_account_by_email(email_addr)
+    if not account:
+        return build_error_response("ACCOUNT_NOT_FOUND", "账号不存在",
+                                    message_en="Account not found", status=404)
+    account_type = (account.get("account_type") or "outlook").strip().lower()
+    if account_type == "imap":
+        return jsonify({"success": False, "error": build_error_payload(
+            "IMAP_DELETE_NOT_SUPPORTED", "IMAP 邮箱不支持远程删除，请在邮箱客户端中操作",
+            "NotSupportedError", 400, f"email={email_addr}")}), 400
+    proxy_url = ""
+    if account.get("group_id"):
+        group = groups_repo.get_group_by_id(account["group_id"])
+        if group:
+            proxy_url = group.get("proxy_url", "") or ""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    cutoff_iso = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+    deleted = 0
+    failed = 0
+    rounds = 0
+    # 每轮查 100 封最旧的删掉，最多 20 轮（2000 封），防一次请求跑太久
+    for _ in range(20):
+        rounds += 1
+        listed = graph_service.list_message_ids_older_than(
+            account["client_id"], account["refresh_token"], folder, cutoff_iso, proxy_url)
+        _persist_refresh_token(account, str(listed.get("new_refresh_token") or ""))
+        if not listed.get("success"):
+            if deleted == 0:
+                return jsonify({"success": False, "error": listed.get("error"),
+                                "deleted_count": 0, "failed_count": failed}), 502
+            break
+        ids = listed.get("ids") or []
+        if not ids:
+            break
+        response_data, _method = email_delete_service.delete_emails_with_fallback(
+            email_addr=email_addr,
+            client_id=account["client_id"],
+            refresh_token=account["refresh_token"],
+            message_ids=ids,
+            proxy_url=proxy_url,
+            delete_emails_graph=graph_service.delete_emails_graph,
+            delete_emails_imap=imap_service.delete_emails_imap,
+            imap_server_new=IMAP_SERVER_NEW,
+            imap_server_old=IMAP_SERVER_OLD,
+        )
+        deleted += int(response_data.get("success_count") or 0)
+        failed += int(response_data.get("failed_count") or 0)
+        if not response_data.get("success") or int(response_data.get("success_count") or 0) == 0:
+            break
+        if len(ids) < 100:
+            break
+    log_audit("delete", "email", email_addr,
+              f"删除 {days} 天前邮件 {deleted} 封（folder={folder}，失败 {failed}）")
+    return jsonify({"success": True, "deleted_count": deleted, "failed_count": failed,
+                    "days": days, "folder": folder, "cutoff": cutoff_iso})
 
 
 @login_required

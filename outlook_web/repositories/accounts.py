@@ -281,6 +281,7 @@ def get_account_by_id(account_id: int) -> Optional[Dict]:
     _decrypt_account_field(account, "password")
     _decrypt_account_field(account, "refresh_token")
     _decrypt_account_field(account, "imap_password")
+    account["tags"] = _load_tags_by_account_ids(db, [account_id]).get(account_id, [])
     return account
 
 
@@ -465,6 +466,9 @@ def update_account(
     group_id: int,
     remark: str,
     status: str,
+    imap_host: Optional[str] = None,
+    imap_port: Optional[int] = None,
+    telegram_push_enabled: Optional[bool] = None,
 ) -> bool:
     """更新邮箱账号"""
     db = get_db()
@@ -501,6 +505,9 @@ def update_account(
                     remark = ?,
                     status = ?,
                     email_domain = ?,
+                    imap_host = COALESCE(?, imap_host),
+                    imap_port = COALESCE(?, imap_port),
+                    telegram_push_enabled = COALESCE(?, telegram_push_enabled),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
             """,
@@ -511,6 +518,9 @@ def update_account(
                     remark,
                     status,
                     _normalize_account_email_domain(email_addr),
+                    imap_host,
+                    imap_port,
+                    (1 if telegram_push_enabled else 0) if telegram_push_enabled is not None else None,
                     account_id,
                 ),
             )
@@ -534,7 +544,9 @@ def update_account(
             """
             UPDATE accounts
             SET email = ?, password = ?, client_id = ?, refresh_token = ?,
-                group_id = ?, remark = ?, status = ?, email_domain = ?, updated_at = CURRENT_TIMESTAMP
+                group_id = ?, remark = ?, status = ?, email_domain = ?,
+                    telegram_push_enabled = COALESCE(?, telegram_push_enabled),
+                    updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         """,
             (

@@ -195,3 +195,21 @@ export function pickEmailsErrorMessage(payload: any, fallback = '获取邮件失
   }
   return humanizeEmailError(raw) || fallback;
 }
+
+export async function deleteOlderThanEmails(
+  email: string,
+  days = 30,
+  folder: EmailFolder = 'inbox',
+) {
+  return outlookRequest<{
+    success: boolean;
+    deleted_count?: number;
+    failed_count?: number;
+    error?: any;
+    message?: string;
+  }>(`/api/emails/${encodeURIComponent(email)}/delete-older-than`, {
+    method: 'POST',
+    data: { days, folder },
+    skipErrorHandler: true,
+  });
+}

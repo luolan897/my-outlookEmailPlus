@@ -377,6 +377,52 @@ def test_refresh_token_with_rotation(
     return False, last_error_msg or "请求失败", None
 
 
+def list_message_ids_older_than(
+    client_id: str,
+    refresh_token: str,
+    folder: str,
+    cutoff_iso: str,
+    proxy_url: str = None,
+    top: int = 100,
+) -> Dict[str, Any]:
+    """列出某文件夹里早于 cutoff 的邮件 ID（最旧优先），供批量清理。"""
+    token_result = get_access_token_graph_result(client_id, refresh_token, proxy_url)
+    access_token = token_result.get("access_token")
+    if not access_token:
+        return {"success": False, "error": token_result.get("error"), "ids": [],
+                "new_refresh_token": token_result.get("new_refresh_token")}
+    folder_name = (folder or "inbox").strip().lower()
+    if folder_name not in ("inbox", "junkemail", "deleteditems", "sentitems", "drafts", "archive"):
+        folder_name = "inbox"
+    try:
+        res = _session.get(
+            f"https://graph.microsoft.com/v1.0/me/mailFolders/{folder_name}/messages",
+            headers={"Authorization": f"Bearer {access_token}"},
+            params={
+                "$filter": f"receivedDateTime lt {cutoff_iso}",
+                "$select": "id,receivedDateTime",
+                "$orderby": "receivedDateTime asc",
+                "$top": str(max(1, min(top, 100))),
+            },
+            timeout=20,
+            proxies=build_proxies(proxy_url),
+        )
+        if res.status_code != 200:
+            return {"success": False, "ids": [],
+                    "error": build_error_payload("GRAPH_LIST_OLD_FAILED", "查询旧邮件失败",
+                                                 "GraphAPIError", res.status_code,
+                                                 get_response_details(res)),
+                    "new_refresh_token": token_result.get("new_refresh_token")}
+        ids = [str(m.get("id")) for m in res.json().get("value", []) if m.get("id")]
+        return {"success": True, "ids": ids,
+                "new_refresh_token": token_result.get("new_refresh_token")}
+    except Exception as exc:
+        return {"success": False, "ids": [],
+                "error": build_error_payload("GRAPH_LIST_OLD_FAILED", "查询旧邮件失败",
+                                             type(exc).__name__, 500, str(exc)),
+                "new_refresh_token": token_result.get("new_refresh_token")}
+
+
 def delete_emails_graph(
     client_id: str,
     refresh_token: str,

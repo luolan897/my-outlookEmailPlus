@@ -283,6 +283,9 @@ def api_get_account(account_id: int) -> Any:
                 "status": account.get("status", "active"),
                 "account_type": account.get("account_type") or "outlook",
                 "provider": account.get("provider") or "outlook",
+                "imap_host": account.get("imap_host") or "",
+                "imap_port": account.get("imap_port") or 993,
+                "tags": account.get("tags") or [],
                 "telegram_push_enabled": bool(account.get("telegram_push_enabled")),
                 "notification_enabled": bool(account.get("telegram_push_enabled")),
                 "latest_email_subject": account.get("latest_email_subject", ""),
@@ -1396,6 +1399,11 @@ def api_update_account(account_id: int) -> Any:
                 status=400,
             )
 
+    _imap_port = data.get("imap_port")
+    try:
+        _imap_port = int(_imap_port) if _imap_port not in (None, "") else None
+    except (TypeError, ValueError):
+        _imap_port = None
     if accounts_repo.update_account(
         account_id,
         email_addr,
@@ -1405,6 +1413,12 @@ def api_update_account(account_id: int) -> Any:
         group_id,
         remark,
         status,
+        imap_host=(str(data.get("imap_host")).strip() if data.get("imap_host") else None),
+        imap_port=_imap_port,
+        telegram_push_enabled=(
+            bool(data.get("telegram_push_enabled"))
+            if "telegram_push_enabled" in data else None
+        ),
     ):
         changed_fields = []
         if isinstance(client_id, str) and client_id.strip():
