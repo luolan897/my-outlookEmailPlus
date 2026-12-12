@@ -3,6 +3,7 @@ import {
   ColumnWidthOutlined,
   CopyOutlined,
   DeleteOutlined,
+  EditOutlined,
   KeyOutlined,
   MailOutlined,
   ReloadOutlined,
@@ -36,6 +37,7 @@ import {
   theme,
 } from 'antd';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AccountEditModal from '@/components/AccountEditModal';
 import ResizableWorkbench from '@/components/MailboxLayout/ResizableWorkbench';
 import MailboxFolderSwitch, {
   getMailboxFolderLabel,
@@ -163,6 +165,7 @@ const MailboxPage: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [extracting, setExtracting] = useState(false);
   const [deletingOld, setDeletingOld] = useState(false);
+  const [editAccount, setEditAccount] = useState<AccountItem | null>(null);
   const [extractingEmail, setExtractingEmail] = useState<string | null>(null);
   const [lastVerification, setLastVerification] = useState<string | null>(null);
   const [trusted, setTrusted] = useState(false);
@@ -1647,6 +1650,17 @@ const MailboxPage: React.FC = () => {
               >
                 复制验证码
               </Button>
+              <Button
+                icon={<EditOutlined />}
+                disabled={!selectedEmail}
+                onClick={() => {
+                  const acc = accounts.find((a) => a.email === selectedEmail);
+                  if (acc) setEditAccount(acc);
+                  else message.warning('当前账号不在已加载列表里，去账号管理编辑');
+                }}
+              >
+                编辑账号
+              </Button>
               <Popconfirm
                 title={`永久删除 ${selectedEmail} 当前文件夹里 30 天前的全部邮件？`}
                 description="删掉就恢复不了，只删这个账号当前文件夹的旧邮件。"
@@ -1754,6 +1768,14 @@ const MailboxPage: React.FC = () => {
           emails={emailWorkbench}
         />
       )}
+      <AccountEditModal
+        account={editAccount}
+        onClose={() => setEditAccount(null)}
+        onSaved={() => {
+          void accountsQuery.refetch();
+          void loadEmails({ append: false, nextSkip: 0 });
+        }}
+      />
     </PageContainer>
   );
 };
