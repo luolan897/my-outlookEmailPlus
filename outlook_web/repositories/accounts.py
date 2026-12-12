@@ -130,6 +130,26 @@ def load_accounts(group_id: int = None) -> List[Dict]:
     return _hydrate_accounts(rows, db)
 
 
+def load_accounts_for_search(group_id: int) -> List[Dict]:
+    """分组搜索专用轻量加载：只取需要的字段，不查 tags、不解密无关字段。"""
+    db = get_db()
+    rows = db.execute(
+        """
+        SELECT id, email, remark, client_id, refresh_token, account_type, status
+        FROM accounts
+        WHERE group_id = ?
+        ORDER BY created_at DESC
+        """,
+        (group_id,),
+    ).fetchall()
+    accounts = []
+    for row in rows:
+        account = dict(row)
+        _decrypt_account_field(account, "refresh_token")
+        accounts.append(account)
+    return accounts
+
+
 def _build_account_list_where(
     *,
     group_id: Optional[int],

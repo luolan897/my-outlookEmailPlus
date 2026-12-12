@@ -845,7 +845,7 @@ def api_search_group_emails() -> Any:
         return build_error_response("GROUP_NOT_FOUND", "分组不存在", status=404)
     proxy_url = group.get("proxy_url", "") or ""
     accounts = [
-        a for a in accounts_repo.load_accounts(group_id)
+        a for a in accounts_repo.load_accounts_for_search(group_id)
         if (a.get("account_type") or "outlook").strip().lower() != "imap"
         and (a.get("status") or "active") == "active"
     ]
@@ -853,6 +853,8 @@ def api_search_group_emails() -> Any:
     total_accounts = len(accounts)
     accounts = accounts[:200]
     app = current_app._get_current_object()
+    _rotated = []
+    _t_search = time.monotonic()
 
     def _search_one(account):
         with app.app_context():
@@ -861,7 +863,9 @@ def api_search_group_emails() -> Any:
                     account["client_id"], account["refresh_token"],
                     "inbox", 0, 10, proxy_url, search=keyword,
                 )
-                _persist_refresh_token(account, str(result.get("new_refresh_token") or ""))
+                rotated = str(result.get("new_refresh_token") or "")
+                if rotated and rotated != str(account.get("refresh_token") or ""):
+                    _rotated.append((account, rotated))
                 if not result.get("success"):
                     return account, []
                 items = []
@@ -883,13 +887,23 @@ def api_search_group_emails() -> Any:
 
     merged = []
     failed = 0
-    with ThreadPoolExecutor(max_workers=10) as pool:
+    with ThreadPoolExecutor(max_workers=20) as pool:
         for _account, items in pool.map(_search_one, accounts):
             if items is None:
                 failed += 1
             else:
                 merged.extend(items)
     merged.sort(key=lambda x: x.get("date") or "", reverse=True)
+    if _rotated:
+        def _persist_job(items=list(_rotated)):
+            for acct, token in items:
+                _persist_refresh_token(acct, token)
+        _run_in_background(_persist_job)
+    _LOGGER.info(
+        "SEARCH_TIMING group=%s accounts=%d results=%d total_ms=%d",
+        group_id, len(accounts), len(merged),
+        int((time.monotonic() - _t_search) * 1000),
+    )
     return jsonify({
         "success": True,
         "emails": merged[:100],
