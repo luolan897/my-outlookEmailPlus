@@ -26,6 +26,89 @@ import {
 } from '@/services/outlook/groups';
 import { useIntl } from '@umijs/max';
 
+const PRESET_COLORS = [
+  '#B85C38', '#1677ff', '#52c41a', '#faad14', '#f5222d',
+  '#722ed1', '#13c2c2', '#eb2f96', '#fa8c16', '#2f54eb',
+  '#a0d911', '#666666',
+];
+
+/** 分组颜色格：选色只预览，点「确定」才保存；保存后立刻显示新色，不等刷新。 */
+const GroupColorCell: React.FC<{
+  row: GroupItem;
+  onSave: (hex: string) => Promise<boolean>;
+}> = ({ row, onSave }) => {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(row.color || '#666666');
+  const [savedColor, setSavedColor] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const displayColor = open ? pending : savedColor || row.color || '#666666';
+  return (
+    <ColorPicker
+      open={open}
+      value={pending}
+      presets={[{ label: '常用颜色', colors: PRESET_COLORS }]}
+      onOpenChange={(next) => {
+        if (next) setPending(savedColor || row.color || '#666666');
+        setOpen(next);
+      }}
+      onChange={(color) => setPending(color.toHexString())}
+      panelRender={(panel) => (
+        <div>
+          {panel}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: 8,
+              padding: '8px 12px 12px',
+            }}
+          >
+            <Button size="small" onClick={() => setOpen(false)}>
+              取消
+            </Button>
+            <Button
+              size="small"
+              type="primary"
+              loading={saving}
+              onClick={async () => {
+                if (pending.toLowerCase() === (savedColor || row.color || '').toLowerCase()) {
+                  setOpen(false);
+                  return;
+                }
+                setSaving(true);
+                const ok = await onSave(pending);
+                setSaving(false);
+                if (ok) {
+                  setSavedColor(pending);
+                  setOpen(false);
+                }
+              }}
+            >
+              确定
+            </Button>
+          </div>
+        </div>
+      )}
+    >
+      <Space size={8} style={{ cursor: 'pointer' }}>
+        <span
+          style={{
+            width: 16,
+            height: 16,
+            borderRadius: 4,
+            background: displayColor,
+            display: 'inline-block',
+            border: '1px solid rgba(0,0,0,0.12)',
+          }}
+        />
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {displayColor}
+        </Typography.Text>
+      </Space>
+    </ColorPicker>
+  );
+};
+
 const GroupsPage: React.FC = () => {
   const { message } = App.useApp();
   const intl = useIntl();
@@ -147,44 +230,13 @@ const GroupsPage: React.FC = () => {
     {
       title: '颜色',
       dataIndex: 'color',
-      width: 120,
+      width: 140,
       search: false,
       render: (_, row) => (
-        <ColorPicker
-          value={row.color || '#666666'}
-          presets={[
-            {
-              label: '常用颜色',
-              colors: [
-                '#B85C38', '#1677ff', '#52c41a', '#faad14', '#f5222d',
-                '#722ed1', '#13c2c2', '#eb2f96', '#fa8c16', '#2f54eb',
-                '#a0d911', '#666666',
-              ],
-            },
-          ]}
-          onChangeComplete={async (color) => {
-            const hex = color.toHexString();
-            if (hex.toLowerCase() !== (row.color || '').toLowerCase()) {
-              await saveGroupField(row, { color: hex });
-            }
-          }}
-        >
-          <Space size={8} style={{ cursor: 'pointer' }}>
-            <span
-              style={{
-                width: 16,
-                height: 16,
-                borderRadius: 4,
-                background: row.color || '#666',
-                display: 'inline-block',
-                border: '1px solid rgba(0,0,0,0.12)',
-              }}
-            />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {row.color || '点选颜色'}
-            </Typography.Text>
-          </Space>
-        </ColorPicker>
+        <GroupColorCell
+          row={row}
+          onSave={(hex) => saveGroupField(row, { color: hex })}
+        />
       ),
     },
     {
