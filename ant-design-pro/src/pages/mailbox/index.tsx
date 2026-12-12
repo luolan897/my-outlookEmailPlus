@@ -189,6 +189,31 @@ const MailboxPage: React.FC = () => {
   );
   const listRequestIdRef = useRef(0);
   const detailRequestIdRef = useRef(0);
+  // 详情缓存 + 预取：列表出来后后台先把前几封详情拉好，点开秒开
+  const detailCacheRef = useRef<Map<string, EmailDetail>>(new Map());
+  const detailKey = (account: string, fld: string, id: string) =>
+    `${account}|${fld}|${id}`;
+  const prefetchDetails = useCallback(
+    async (account: string, list: EmailListItem[], fld: string, mth: string) => {
+      const targets = list
+        .slice(0, 5)
+        .filter((it) => it.id && !detailCacheRef.current.has(detailKey(account, fld, it.id)));
+      for (const it of targets) {
+        try {
+          const res = await fetchEmailDetail(account, it.id, {
+            method: normalizeMethodParam(mth),
+            folder: fld as EmailFolder,
+          });
+          if (res?.success && res.email) {
+            detailCacheRef.current.set(detailKey(account, fld, it.id), res.email);
+          }
+        } catch {
+          // 预取失败不打扰用户，点开时正常加载
+        }
+      }
+    },
+    [],
+  );
 
   const groupsQuery = useQuery({
     queryKey: ['mailbox-groups'],
@@ -285,6 +310,14 @@ const MailboxPage: React.FC = () => {
           });
           if (res.method) setMethod(normalizeMethodParam(res.method));
           if (!append) {
+            void prefetchDetails(
+              selectedEmail,
+              list,
+              folder,
+              res.method || method,
+            );
+          }
+          if (!append) {
             setActiveId(null);
             setDetail(null);
             setSelectedIds([]);
@@ -315,7 +348,7 @@ const MailboxPage: React.FC = () => {
         }
       }
     },
-    [selectedEmail, folder, method, groupId],
+    [selectedEmail, folder, method, groupId, prefetchDetails],
   );
 
   useEffect(() => {
@@ -386,9 +419,17 @@ const MailboxPage: React.FC = () => {
     if (!selectedEmail || !item?.id) return;
     const requestId = ++detailRequestIdRef.current;
     setActiveId(item.id);
+    setTrusted(false);
+    const cached = detailCacheRef.current.get(
+      detailKey(selectedEmail, folder, item.id),
+    );
+    if (cached) {
+      setDetail(cached);
+      setDetailLoading(false);
+      return;
+    }
     setDetailLoading(true);
     setDetail(null);
-    setTrusted(false);
     try {
       const res = await fetchEmailDetail(selectedEmail, item.id, {
         method: normalizeMethodParam(method),
@@ -396,6 +437,10 @@ const MailboxPage: React.FC = () => {
       });
       if (requestId !== detailRequestIdRef.current) return;
       if (res?.success && res.email) {
+        detailCacheRef.current.set(
+          detailKey(selectedEmail, folder, item.id),
+          res.email,
+        );
         setDetail(res.email);
       } else {
         message.error(pickEmailsErrorMessage(res, '获取邮件详情失败'));

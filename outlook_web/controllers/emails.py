@@ -38,6 +38,33 @@ _EXTERNAL_NESTED_UPSTREAM_CODES = {
 }
 _VERIFICATION_REQUEST_FIELDS = {"code", "link", "any"}
 
+# 邮件详情内存缓存：同一封邮件重复打开直接返回，不再走微软+查库。
+# 邮件正文不会变，缓存 10 分钟安全；最多存 300 封。
+_DETAIL_CACHE: Dict[tuple, tuple] = {}
+_DETAIL_CACHE_LOCK = threading.Lock()
+_DETAIL_CACHE_TTL = 600
+_DETAIL_CACHE_MAX = 300
+
+
+def _detail_cache_get(key: tuple):
+    now = time.monotonic()
+    with _DETAIL_CACHE_LOCK:
+        hit = _DETAIL_CACHE.get(key)
+        if hit and now - hit[0] < _DETAIL_CACHE_TTL:
+            return dict(hit[1])
+        if hit:
+            _DETAIL_CACHE.pop(key, None)
+    return None
+
+
+def _detail_cache_put(key: tuple, email_payload: Dict[str, Any]) -> None:
+    with _DETAIL_CACHE_LOCK:
+        if len(_DETAIL_CACHE) >= _DETAIL_CACHE_MAX:
+            oldest = min(_DETAIL_CACHE, key=lambda k: _DETAIL_CACHE[k][0])
+            _DETAIL_CACHE.pop(oldest, None)
+        _DETAIL_CACHE[key] = (time.monotonic(), dict(email_payload))
+
+
 
 def _expected_field_for_verification_request(field: str) -> str | None:
     if field == "code":
@@ -799,6 +826,10 @@ def api_get_email_detail(email_addr: str, message_id: str) -> Any:
         message_id,
     )
     _LOGGER.info("email_detail_request email=%s message_id=%s", email_addr, message_id)
+    _cache_key = (email_addr, str(message_id), request.args.get("folder", "inbox"))
+    _cached_detail = _detail_cache_get(_cache_key)
+    if _cached_detail is not None:
+        return jsonify({"success": True, "email": _cached_detail, "cached": True})
     account = accounts_repo.get_account_by_email(email_addr)
 
     if not account:
@@ -879,10 +910,7 @@ def api_get_email_detail(email_addr: str, message_id: str) -> Any:
                 email_addr,
                 (time.monotonic() - _t0) * 1000,
             )
-            return jsonify(
-                {
-                    "success": True,
-                    "email": {
+            _payload = {
                         "id": detail.get("id"),
                         "subject": detail.get("subject", "无主题"),
                         "from": detail.get("from", {}).get("emailAddress", {}).get("address", "未知"),
@@ -895,9 +923,9 @@ def api_get_email_detail(email_addr: str, message_id: str) -> Any:
                         "date": detail.get("receivedDateTime", ""),
                         "body": detail.get("body", {}).get("content", ""),
                         "body_type": detail.get("body", {}).get("contentType", "text"),
-                    },
-                }
-            )
+            }
+            _detail_cache_put(_cache_key, _payload)
+            return jsonify({"success": True, "email": _payload})
 
     # 如果 Graph API 失败，尝试 IMAP
     _t_imap_fallback = time.monotonic()
@@ -922,6 +950,7 @@ def api_get_email_detail(email_addr: str, message_id: str) -> Any:
             email_addr,
             (time.monotonic() - _t0) * 1000,
         )
+        _detail_cache_put(_cache_key, detail)
         return jsonify({"success": True, "email": detail})
 
     _LOGGER.debug(

@@ -37,6 +37,8 @@ def build_token_url(tenant: str | None = None) -> str:
 # Graph access_token 缓存：避免每次加载邮件都刷新一次 refresh_token。
 # 微软每次刷新都可能轮换 refresh_token，频繁刷新既慢又容易把旧 token 刷失效。
 _token_cache: Dict[str, tuple] = {}
+# 复用连接池：每次新建 TLS 连接到微软要多花几百毫秒到几秒
+_session = requests.Session()
 _token_cache_lock = threading.Lock()
 
 
@@ -62,7 +64,7 @@ def get_access_token_graph_result(client_id: str, refresh_token: str, proxy_url:
                 }
     try:
         proxies = build_proxies(proxy_url)
-        res = requests.post(
+        res = _session.post(
             TOKEN_URL_GRAPH,
             data={
                 "client_id": client_id,
@@ -200,7 +202,7 @@ def get_emails_graph(
         }
 
         proxies = build_proxies(proxy_url)
-        res = requests.get(url, headers=headers, params=params, timeout=20, proxies=proxies)
+        res = _session.get(url, headers=headers, params=params, timeout=20, proxies=proxies)
 
         if res.status_code != 200:
             details = get_response_details(res)
@@ -257,7 +259,7 @@ def get_email_detail_graph(
         }
 
         proxies = build_proxies(proxy_url)
-        res = requests.get(url, headers=headers, params=params, timeout=30, proxies=proxies)
+        res = _session.get(url, headers=headers, params=params, timeout=15, proxies=proxies)
 
         if res.status_code != 200:
             return None
@@ -286,7 +288,7 @@ def get_email_raw_graph(
         }
 
         proxies = build_proxies(proxy_url)
-        res = requests.get(url, headers=headers, timeout=30, proxies=proxies)
+        res = _session.get(url, headers=headers, timeout=30, proxies=proxies)
 
         if res.status_code != 200:
             return None
@@ -329,7 +331,7 @@ def test_refresh_token_with_rotation(
     last_error_msg = None
     for attempt in range(max_retries + 1):
         try:
-            res = requests.post(url, data=data, timeout=15, proxies=proxies)
+            res = _session.post(url, data=data, timeout=15, proxies=proxies)
 
             if res.status_code == 200:
                 try:
@@ -419,7 +421,7 @@ def delete_emails_graph(
 
         try:
             proxies = build_proxies(proxy_url)
-            response = requests.post(
+            response = _session.post(
                 "https://graph.microsoft.com/v1.0/$batch",
                 headers=headers,
                 json={"requests": batch_requests},
