@@ -295,7 +295,7 @@ const MailboxPage: React.FC = () => {
   }, [accounts, selectedEmail]);
 
   const loadEmails = useCallback(
-    async (opts?: { append?: boolean; nextSkip?: number; search?: string }) => {
+    async (opts?: { append?: boolean; nextSkip?: number; search?: string; fresh?: boolean }) => {
       if (!selectedEmail) return;
       const requestId = ++listRequestIdRef.current;
       const append = !!opts?.append;
@@ -310,6 +310,7 @@ const MailboxPage: React.FC = () => {
           skip: nextSkip,
           top: PAGE_SIZE,
           search: opts?.search ?? listSearch,
+          fresh: opts?.fresh,
         });
         if (requestId !== listRequestIdRef.current) return;
         if (res?.success) {
@@ -1167,7 +1168,7 @@ const MailboxPage: React.FC = () => {
           {!selectedEmail ? (
             <Empty style={{ margin: 48 }} description="请先选择账号" />
           ) : (
-            <Spin spinning={listLoading}>
+            <Spin spinning={listLoading && filteredEmails.length === 0}>
               {filteredEmails.length === 0 && !listLoading ? (
                 <Empty
                   style={{ margin: 48 }}
@@ -1675,7 +1676,7 @@ const MailboxPage: React.FC = () => {
             onClick={() => {
               void accountsQuery.refetch();
               if (viewMode === 'standard') {
-                void loadEmails({ append: false, nextSkip: 0 });
+                void loadEmails({ append: false, nextSkip: 0, fresh: true });
               }
             }}
           >

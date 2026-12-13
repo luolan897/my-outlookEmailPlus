@@ -45,6 +45,9 @@ _DETAIL_CACHE: Dict[tuple, tuple] = {}
 _DETAIL_CACHE_LOCK = threading.Lock()
 _DETAIL_CACHE_TTL = 600
 _DETAIL_CACHE_MAX = 300
+_LIST_CACHE: Dict[tuple, tuple] = {}
+_LIST_CACHE_LOCK = threading.Lock()
+_LIST_CACHE_TTL = 30
 
 
 def _detail_cache_get(key: tuple):
@@ -527,6 +530,12 @@ def api_get_emails(email_addr: str) -> Any:
     skip = int(request.args.get("skip", 0))
     top = int(request.args.get("top", 20))
     search = (request.args.get("search") or "").strip()
+    _list_key = (email_addr, folder, skip, top, search)
+    if request.args.get("fresh") != "1":
+        with _LIST_CACHE_LOCK:
+            _hit = _LIST_CACHE.get(_list_key)
+        if _hit and time.monotonic() - _hit[0] < _LIST_CACHE_TTL:
+            return jsonify(_hit[1])
 
     # PRD-00005 / FD-00005 / TDD-00005：按 account_type 路由分发（Outlook 链路保持原样，IMAP 走通用 IMAP 服务）
     account_type = (account.get("account_type") or "outlook").strip().lower()
@@ -619,15 +628,18 @@ def api_get_emails(email_addr: str) -> Any:
             (time.monotonic() - _t0) * 1000,
             _graph_ms,
         )
-        return jsonify(
-            {
-                "success": True,
-                "emails": formatted,
-                "method": "Graph API",
-                "has_more": len(formatted) >= top,
-                "account_summary": account_summary,
-            }
-        )
+        _payload = {
+            "success": True,
+            "emails": formatted,
+            "method": "Graph API",
+            "has_more": len(formatted) >= top,
+            "account_summary": account_summary,
+        }
+        with _LIST_CACHE_LOCK:
+            if len(_LIST_CACHE) > 500:
+                _LIST_CACHE.clear()
+            _LIST_CACHE[_list_key] = (time.monotonic(), _payload)
+        return jsonify(_payload)
     else:
         graph_error = graph_result.get("error")
         all_errors["graph"] = graph_error
