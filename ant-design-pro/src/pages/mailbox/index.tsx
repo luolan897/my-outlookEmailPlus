@@ -150,8 +150,17 @@ const MailboxPage: React.FC = () => {
   const [layoutResetToken, setLayoutResetToken] = useState(0);
   const [groupId, setGroupId] = useState<number | undefined>(query.group);
   const [selectedEmail, setSelectedEmail] = useState<string | undefined>(
-    query.account,
+    () =>
+      query.account ||
+      (typeof window !== 'undefined'
+        ? window.localStorage.getItem('mailbox-last-account') || undefined
+        : undefined),
   );
+  useEffect(() => {
+    if (selectedEmail) {
+      window.localStorage.setItem('mailbox-last-account', selectedEmail);
+    }
+  }, [selectedEmail]);
   const [folder, setFolder] = useState<EmailFolder>(query.folder || 'inbox');
   const [method, setMethod] = useState<string>('graph');
   const [skip, setSkip] = useState(query.skip || 0);
