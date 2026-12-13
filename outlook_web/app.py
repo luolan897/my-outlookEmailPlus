@@ -163,7 +163,14 @@ def create_app(*, autostart_scheduler: Optional[bool] = None):
             """
             from flask import request
 
-            if request.path.startswith("/static/"):
+            import re as _re
+
+            # SPA 构建产物文件名带内容哈希（如 umi.e45e5ac6.js），可长期缓存；
+            # 之前只有 /static/ 有缓存规则，SPA 资源每次打开都要回源验证，
+            # 这是池1比池2慢的主因之一。
+            if _re.search(r"\.[0-9a-f]{8}\.(js|css)$", request.path):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif request.path.startswith("/static/"):
                 # 检查是否带版本号参数（?v=x.x.x）
                 has_version_param = "v=" in (request.query_string or b"").decode("utf-8", errors="ignore")
                 if has_version_param:
